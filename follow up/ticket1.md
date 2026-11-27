@@ -4,9 +4,9 @@
 
 | Champ | Contenu |
 | --- | --- |
-| Statut | **UNDER REVIEW** pour le plan révisé. |
+| Statut | **IN PROGRESS**. PostgreSQL avec pgvector approuvé. |
 | Objectif | Établir le premier stockage vectoriel de MaintiDoc, avec une branche texte et une branche image, des références traçables et un cycle de vie durable. |
-| Prérequis | Approbation du plan et du scénario de démarrage. Pour valider sur des documents réels, fournir un corpus autorisé et ses références attendues. Si une interface, un notebook ou des index doivent être préservés, fournir leurs fichiers dans ce dépôt. |
+| Prérequis | Python, Docker Compose et un corpus synthétique local pour le développement. La validation sur des manuels réels nécessite un corpus autorisé à fournir ultérieurement. |
 | Dépendances | Premier ticket. Les identifiants, preuves et requêtes vectorielles servent au ticket 2. |
 | Livrables attendus | Installation reproductible, schéma versionné, contrat d’ingestion et de recherche, opérations par document et tests des deux modalités. |
 | Definition of done | Ingestion, recherche exacte, mise à jour et suppression démontrées. Persistance après redémarrage. Dédoublonnage et dimensions testés. Traitement ciblé par document et preuve de fonctionnement des deux branches. |
@@ -15,7 +15,7 @@
 
 `git ls-tree -r 1578dfe --name-only` recense `LICENSE` et `README.md`. Le reste des fichiers suivis au début de la correction est constitué des deux notes du commit `accb61d`. Le dépôt ne contient ni application, ni PDF, ni pipeline, ni modèle, ni index, ni test. Les dimensions, métriques, paramètres de runtime et algorithmes effectivement utilisés sont donc indéterminés. Une trace de bout en bout et des tests de compatibilité avec un prototype nécessiteraient des fichiers vérifiables dans le dépôt.
 
-Le ticket devient la construction d’une base initiale mesurable. Si une implémentation est fournie dans le dépôt avant le démarrage, la première étape consistera à relever son comportement et à définir sa migration. Un fixture synthétique explicitement étiqueté peut vérifier le contrat de stockage après approbation. Il ne permet pas d’évaluer la pertinence des modèles sur un corpus de maintenance.
+Le ticket construit une base initiale mesurable à partir de zéro. Le corpus de développement sera synthétique et explicitement étiqueté. Il permet de vérifier l’extraction et le contrat de stockage. La pertinence sur de vrais manuels reste à évaluer lorsque des documents autorisés seront fournis.
 
 **Exemple illustratif.** Un manuel de démonstration contient un tableau décrivant un voyant et un schéma de panneau. Lors d’une révision, le tableau change. Le système doit rechercher de façon cohérente dans le tableau et le schéma de la version active. Les autres documents restent interrogeables et la citation permet de retrouver la version et la page.
 
@@ -189,7 +189,56 @@ Une requête renvoie des candidats par modalité. Une absence de résultat se di
 
 ## G. Documentation d’implémentation
 
-Les seuls livrables présents sont les notes de suivi. Le schéma ci-dessus est conceptuel. Les migrations, chemins de code, interfaces, versions et commandes de lancement seront documentés à partir des fichiers et essais du ticket approuvé.
+### Suivi par jalon
+
+| Jalon | Critère principal | État |
+| --- | --- | --- |
+| T1.1 · Fondation | Installation verrouillée, configuration Compose, connexion PostgreSQL et extension disponible. | Vérifié |
+| T1.2 · Schéma | Migrations rejouables et contraintes testées sur la base. | À faire |
+| T1.3 · Ingestion | PDF synthétiques extractibles, validation, références et identifiants stables. | À faire |
+| T1.4 · Embeddings | Interfaces et tests déterministes. Approbation préalable pour les téléchargements substantiels. | À faire |
+| T1.5 · Recherche | Insertion et cosine exact par modalité, filtres et dimensions. | À faire |
+| T1.6 · Cycle de vie | Déduplication, révisions, retrait, rollback et reprise. | À faire |
+| T1.7 · Tests | Suite de tests PostgreSQL et persistance après redémarrage. | À faire |
+| T1.8 · Mesures et revue | Mesures locales, démonstration et revue indépendante de la mise en œuvre. | À faire |
+
+### T1.1 · Structure et configuration
+
+```mermaid
+flowchart TB
+    R["Racine MaintiDoc"] --> C["compose.yaml<br/>Service PostgreSQL et volume"]
+    R --> P["pyproject.toml et uv.lock<br/>Fonctionnement Python"]
+    R --> S["src/maintidoc<br/>Code installable"]
+    R --> T["tests<br/>Contrôles pytest"]
+    R --> D["follow up<br/>Architecture et résultats"]
+```
+
+Le layout `src/` impose une installation du paquet avant de le tester. L’environnement `.venv` et le fichier `.env` sont locaux. Docker Compose associe un service à un volume persistant et expose le port seulement sur `127.0.0.1`. Le healthcheck `pg_isready` vérifie que le serveur accepte les connexions. Le test Python vérifie séparément que les identifiants fonctionnent et que l’extension est disponible.
+
+PostgreSQL répond d’abord au besoin de cohérence. Si un import devait écrire 12 éléments textuels et 3 images et échouait à la quinzième écriture, le rollback retirerait les 14 écritures de cette transaction. Les recherches continueraient de voir la révision précédemment publiée. Ces chiffres illustrent le mécanisme. Le choix de Docker Compose répond au besoin de reproduire le serveur et son extension sur les postes de travail. Il ajoute le coût du moteur de conteneurs et du téléchargement de l’image. Une installation native reste possible avec les mêmes migrations et les mêmes paramètres de connexion.
+
+| Technologie | Usage et choix |
+| --- | --- |
+| Python 3.11 | Exécute l’ingestion, le service de stockage et les tests. Un environnement virtuel évite que les dépendances d’autres projets influencent le résultat. |
+| `uv` | Résout les dépendances du projet et les verrouille dans `uv.lock`. L’alternative est `venv` avec un fichier de versions verrouillées et pip. |
+| PostgreSQL 17 et pgvector 0.8.7 | L’image `pgvector/pgvector:0.8.7-pg17-bookworm` regroupe le serveur et les binaires de l’extension. La migration activera l’extension dans la base du projet. |
+| Docker Compose | Décrit l’image, le réseau et le volume dans un fichier. Docker Desktop doit exécuter son moteur Linux sur Windows. Une installation native serait possible avec les binaires de l’extension compatibles. |
+| Psycopg 3.2.13 | L’adaptateur PostgreSQL exécute les requêtes paramétrées et les transactions. La distribution binaire fournit son propre client libpq pour simplifier l’installation Windows. |
+| PyMuPDF 1.26.7 | Fournit l’extraction PDF du jalon T1.3. |
+| pytest 8.4.2 | Découvre les fonctions de test et rapporte les assertions, dont une connexion à un vrai PostgreSQL. |
+| setuptools 80.9.0 | Construit et installe le paquet Python local. |
+
+Lancer depuis la racine, après avoir renseigné un mot de passe local dans une copie de `.env.example` nommée `.env`.
+
+```powershell
+$env:UV_CACHE_DIR = Join-Path (Get-Location) '.uv-cache'
+uv sync --locked --python 3.11
+docker compose config --quiet
+docker compose up -d --wait
+uv run --locked --env-file .env pytest tests/test_database.py
+```
+
+Vérifié sur Python 3.11.9 et Docker Compose 5.5.0. PostgreSQL a répondu en version 17.12 et a annoncé pgvector 0.8.7 comme extension disponible. Le test depuis Python a donné **1 passed**. L’image est verrouillée par digest.
 
 ## H. Tests et validation
 
