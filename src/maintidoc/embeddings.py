@@ -1,7 +1,7 @@
 """Provider contracts and deterministic, non-semantic test fixtures."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 import json
 from math import hypot, isfinite
@@ -16,19 +16,31 @@ def fingerprint(value: object) -> str:
     return sha256(serialized.encode()).hexdigest()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class EmbeddingProfile:
     modality: Modality
     model: str
     revision: str
     dimensions: int
-    configuration: dict
+    _configuration_json: str = field(repr=False)
 
-    def __post_init__(self):
-        if self.modality not in ("text", "image") or not 1 <= self.dimensions <= 16000:
+    def __init__(self, modality: Modality, model: str, revision: str, dimensions: int, configuration: dict):
+        if modality not in ("text", "image") or not 1 <= dimensions <= 16000:
             raise ValueError("Invalid embedding modality or dimensions")
-        if not self.model or not self.revision:
+        if not model or not revision:
             raise ValueError("The model and its revision are required")
+        if not isinstance(configuration, dict):
+            raise ValueError("Embedding configuration must be a JSON object")
+        config = json.dumps(configuration, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        object.__setattr__(self, "modality", modality)
+        object.__setattr__(self, "model", model)
+        object.__setattr__(self, "revision", revision)
+        object.__setattr__(self, "dimensions", dimensions)
+        object.__setattr__(self, "_configuration_json", config)
+
+    @property
+    def configuration(self) -> dict:
+        return json.loads(self._configuration_json)
 
     @property
     def id(self) -> str:

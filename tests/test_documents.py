@@ -11,7 +11,7 @@ from psycopg.errors import RaiseException
 
 from maintidoc.db import connect
 from maintidoc.documents import RevisionConflict, delete_document, ingest_pdf, list_revisions
-from maintidoc.embeddings import FixtureImageEmbedder, FixtureTextEmbedder
+from maintidoc.embeddings import EmbeddingProfile, FixtureImageEmbedder, FixtureTextEmbedder
 from maintidoc.pdf import SYNTHETIC_MARKER
 from maintidoc.vectors import search_vectors
 
@@ -96,6 +96,23 @@ def test_concurrent_reader_sees_one_revision_for_both_branches(database):
             second = publish(writer, "pompe-axi-r2.pdf", "pompe")
             assert _active_ids(reader) == [{first.revision_id}, {first.revision_id}]
         assert _active_ids(reader) == [{second.revision_id}, {second.revision_id}]
+
+
+def test_same_pdf_with_new_model_profile_publishes_a_distinct_revision(database):
+    class NewTextFixture(FixtureTextEmbedder):
+        profile = EmbeddingProfile("text", "maintidoc-test-fixture", "2", 7, {"semantic": False})
+
+    conn, _ = database
+    initial = publish(conn, "pompe-axi-r1.pdf", "pompe")
+    upgraded = ingest_pdf(conn, CORPUS / "pompe-axi-r1.pdf", "pompe", NewTextFixture(), IMAGE)
+    assert upgraded.status == "updated" and upgraded.document_id == initial.document_id
+    assert upgraded.revision_id != initial.revision_id
+    assert search_vectors(conn, TEXT.profile, [1, 0, 0, 0]) == []
+    hits = search_vectors(conn, NewTextFixture.profile, [1, 0, 0, 0, 0, 0, 0])
+    assert hits and {hit["revision_id"] for hit in hits} == {upgraded.revision_id}
+    assert {hit["revision_id"] for hit in search_vectors(
+        conn, IMAGE.profile, [1, 0, 0, 0, 0, 0],
+    )} == {upgraded.revision_id}
 
 
 def test_interrupted_database_session_rolls_back_and_can_retry(database):
