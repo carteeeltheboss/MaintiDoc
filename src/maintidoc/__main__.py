@@ -12,6 +12,7 @@ from psycopg import Error
 from .db import connect, migrate
 from .documents import delete_document, ingest_pdf, list_revisions
 from .embeddings import FixtureImageEmbedder, FixtureTextEmbedder
+from .maintenance_cli import add_arguments, run_maintenance
 from .ocr import OcrSettings
 from .providers import ProviderConfig
 from .retrieval import ROUTES, retrieve
@@ -64,10 +65,30 @@ def main() -> None:
     workflow_args.add_argument("--source")
     workflow_args.add_argument("--fixture-ai", action="store_true")
     workflow_args.add_argument("--langgraph", action="store_true")
+    add_arguments(commands)
+    commands.add_parser("mcp-server", help="run optional MCP stdio server")
+    mcp = commands.add_parser("mcp", help="discover or call the optional MCP stdio server")
+    mcp.add_argument("tool", nargs="?")
+    mcp.add_argument("--arguments", default="{}")
     args = parser.parse_args()
 
     text, image = FixtureTextEmbedder(), FixtureImageEmbedder()
     try:
+        if args.command == "mcp-server":
+            from .mcp_adapter import build_mcp_server
+
+            build_mcp_server().run(transport="stdio")
+            return
+        if args.command == "mcp":
+            import asyncio
+
+            from .mcp_adapter import mcp_request
+
+            arguments = json.loads(args.arguments)
+            if not isinstance(arguments, dict):
+                raise ValueError("MCP arguments must be a JSON object")
+            print(json.dumps(asyncio.run(mcp_request(args.tool, arguments)), ensure_ascii=True, indent=2))
+            return
         with connect() as conn:
             if args.command == "migrate":
                 migrate(conn)
@@ -83,6 +104,8 @@ def main() -> None:
                 result = list_revisions(conn, args.source)
             elif args.command == "delete":
                 result = {"deleted": delete_document(conn, args.source)}
+            elif args.command == "maintenance":
+                result = run_maintenance(conn, args)
             elif args.command == "workflow":
                 workflow = Workflow(
                     lambda question, strategy: retrieve(
@@ -145,7 +168,7 @@ def main() -> None:
             result, ensure_ascii=True, indent=2,
             default=lambda value: sorted(value) if isinstance(value, set) else str(value),
         ))
-    except (Error, KeyError, OSError, ValueError) as exc:
+    except (Error, EOFError, KeyError, OSError, ValueError) as exc:
         parser.exit(1, f"MaintiDoc: {exc}\n")
 
 

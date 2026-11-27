@@ -72,11 +72,66 @@ L’ingestion prépare les preuves et leur provenance. Le workflow traite ensuit
 | [1 · Industrialiser le stockage vectoriel](ticket1.md) | VALIDATED | Périmètre stockage. Suite existante de 27 tests rejouée, redémarrage compris. Validation sémantique et corpus réel en attente. |
 | [2 · Améliorer la recherche multimodale](ticket2.md) | IMPLEMENTED — EXTERNAL VALIDATION PENDING | Six variantes et mesures par phase disponibles. Le [manifeste CPU](ticket2-manifest.json) reste soumis à accord pour les modèles et l’OCR réels. |
 | [3 · Ajouter l’orchestration agentique](ticket3.md) | PARTIALLY IMPLEMENTED — EXTERNAL DEPENDENCY MISSING | Workflow Python testé sur PostgreSQL. Adaptateur livré, LangGraph réel et fournisseur LLM à qualifier. |
-| [4 · Connecter MCP](ticket4.md) | PLANNED | Après validation du ticket 3, consulter les données métier et créer des tickets après approbation. |
+| [4 · Connecter MCP](ticket4.md) | PARTIALLY IMPLEMENTED — EXTERNAL DEPENDENCY MISSING | Services, autorisation opérateur, audit et reprise vérifiés avec PostgreSQL. Découverte et appels MCP réels en attente du SDK. |
 
 Le ticket 1 définit une référence reproductible à partir de laquelle le ticket 2 pourra mesurer ses changements. Le ticket 3 orchestre le contrat de retrieval validé. Le ticket 4 ajoute des outils métier au graphe et sécurise la frontière d’écriture. Les notes des tickets 2 à 4 couvrent leur préparation et seront détaillées à l’ouverture de chaque phase. Le fine-tuning, l’évaluation exhaustive, la gouvernance avancée et le déploiement final restent hors périmètre.
 
-Les statuts utilisés sont `PLANNED`, `IN PROGRESS`, `BLOCKED`, `UNDER REVIEW` et `VALIDATED`. Une validation suppose des tests exécutés, une démonstration et une revue séparée de l’implémentation.
+Les statuts du suivi distinguent `VALIDATED`, `IN PROGRESS`, `IMPLEMENTED — EXTERNAL VALIDATION PENDING`, `PARTIALLY IMPLEMENTED — EXTERNAL DEPENDENCY MISSING` et `BLOCKED`. Le plan de reprise est dans [FINAL_VALIDATION.md](FINAL_VALIDATION.md).
+
+## Architecture exécutée hors ligne
+
+```mermaid
+flowchart LR
+    P["PDF synthétique"] --> I["PyMuPDF et indexation"]
+    I --> D["PostgreSQL + pgvector"]
+    C["CLI"] --> W["Workflow Python borné"]
+    W --> R["Recherche et preuves"]
+    R --> D
+    C --> B["Services maintenance et brouillons"]
+    B --> D
+    O["Canal opérateur interactif"] --> A["Approbation persistée"]
+    A --> D
+    B --> T["Création sous contrôle d’approbation"]
+    T --> D
+```
+
+PostgreSQL conserve documents, preuves, données synthétiques, décisions et audit. Les réponses déterministes restent étiquetées comme démonstrations.
+
+## Démonstration hors ligne
+
+Depuis la racine, avec `.env`, la venv, le cache et l’image Docker locale déjà présents. Utiliser un terminal interactif pour les commandes opérateur. Le jeu, les réponses du workflow et le modèle de brouillon sont synthétiques. Les écritures et l’audit utilisent la vraie base du projet.
+
+```powershell
+$env:UV_CACHE_DIR = Join-Path (Get-Location) '.uv-cache'
+$env:TEMP = Join-Path (Get-Location) '.local/tmp'
+$env:TMP = $env:TEMP
+New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
+docker compose up -d --pull never --no-build --wait
+function Invoke-MaintiDoc {
+    & uv run --no-sync --offline --env-file .env python -m maintidoc @args
+    if ($LASTEXITCODE -ne 0) { throw "MaintiDoc a retourné une erreur." }
+}
+Invoke-MaintiDoc migrate
+Invoke-MaintiDoc index-retrieval corpus/synthetic/pompe-axi-r2.pdf --source pompe --fixture-vectors
+Invoke-MaintiDoc workflow 'PX-12' --fixture-ai --source pompe
+Invoke-MaintiDoc maintenance history POMPE-AXI
+Invoke-MaintiDoc maintenance tickets POMPE-AXI
+# Une seule fois sur une base sans opérateur. Choisir un mot de passe.
+Invoke-MaintiDoc maintenance bootstrap-operator operateur-demo
+$request = Invoke-MaintiDoc maintenance ask 'Prépare un ticket POMPE-AXI PX-12 et consulte le document' --fixture-ai | ConvertFrom-Json
+$draft = $request.draft.id
+$request
+Invoke-MaintiDoc maintenance resume $draft
+Invoke-MaintiDoc maintenance review $draft approve --actor operateur-demo
+$approved = Invoke-MaintiDoc maintenance resume $draft | ConvertFrom-Json
+$key = "demo-$draft"
+Invoke-MaintiDoc maintenance execute $draft --approval $approved.approval.id --hash $approved.draft.payload_hash --key $key
+Invoke-MaintiDoc maintenance execute $draft --approval $approved.approval.id --hash $approved.draft.payload_hash --key $key
+Invoke-MaintiDoc maintenance tickets POMPE-AXI
+Invoke-MaintiDoc maintenance audit $draft
+```
+
+Le premier appel `execute` crée un ticket et le second restitue le même identifiant. Pour un rejeu de la démonstration, reprendre le même brouillon et la même clé. Une nouvelle préparation au contenu identique à un ticket ouvert déclenche la règle de doublon.
 
 ## Navigation
 

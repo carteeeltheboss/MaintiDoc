@@ -22,7 +22,8 @@ def test_postgresql_and_vector_extension_available():
 def test_migration_creates_separate_embeddings_and_replays(database):
     conn, _ = database
     migrate(conn)
-    assert conn.execute("SELECT count(*) AS n FROM schema_migrations").fetchone()["n"] == 2
+    recorded = {row["filename"] for row in conn.execute("SELECT filename FROM schema_migrations")}
+    assert recorded == {"001_initial.sql", "002_revision_profile_modalities.sql", "003_maintenance_demo.sql"}
     assert conn.execute("SELECT '[1,0]'::vector <=> '[1,1]'::vector AS distance").fetchone()[
         "distance"
     ] == pytest.approx(1 - 2 ** -0.5)

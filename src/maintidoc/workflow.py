@@ -4,8 +4,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
-from psycopg import Error
-
 from .retrieval import ROUTES, Citation, Evidence, RetrievalResult, validate_citation
 
 Status = Literal["running", "answered", "needs_clarification", "insufficient_evidence", "unavailable", "error"]
@@ -99,7 +97,7 @@ class Workflow:
             getattr(self, f"_{step}")(state)
         except ProviderUnavailable:
             self._finish(state, "unavailable", "provider_unavailable")
-        except (Error, OSError, RuntimeError, ValueError, TypeError):
+        except Exception:
             self._finish(state, "error", "retrieval_failed" if step == "retrieve" else "invalid_provider_output")
         return state
 
