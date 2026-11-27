@@ -1,86 +1,132 @@
-# Ticket 3 — Ajouter l’orchestration agentique
+# Ticket 3 — Orchestration bornée
 
-## A. Identification
+**PARTIALLY IMPLEMENTED — EXTERNAL DEPENDENCY MISSING.** Le workflow de référence Python, ses contrats et les transitions sont livrés. LangGraph, LangChain et un LLM réel étaient absents de la venv et du cache du dépôt. L’adaptateur LangGraph existe et son chemin d’erreur est testé. Son exécution réelle demeure à qualifier.
 
-**PLANNED.** Dépend de la validation du retrieval et du contrat de preuves du ticket 2. Le livrable attendu est un graphe LangGraph observable, avec état explicite, sélection de stratégie, clarification, relances bornées et vérification finale. La fin du ticket exige des traces reproductibles des routes et des conditions d’arrêt.
+## Objectif et problème
 
-## B. Définition du problème
+Le ticket 2 sait chercher une réponse à une question. Un RAG linéaire appelle la recherche une fois puis transmet les résultats. Ce ticket traite une demande contenant plusieurs questions, une liste de preuves vide ou des révisions contradictoires. Il peut reformuler dans un budget ou demander une précision. Les décisions en langage naturel passent par un fournisseur injectable et les limites restent en Python.
 
-La référence sera le parcours de retrieval validé au ticket 2. Dans un exemple illustratif, « Quelle alarme est affichée et où se trouve le composant ? » peut nécessiter une recherche sur le code et une autre sur la figure. Lorsque le code est ambigu, une demande de précision peut être plus adaptée qu’une génération immédiate.
+| RAG linéaire | Workflow de référence |
+| --- | --- |
+| Une recherche et une réponse | Analyse, choix de branche, décomposition facultative et réévaluation |
+| Peu d’état entre les étapes | État typé avec preuves, version, verdict, erreurs et trace |
+| Requête vide ou ambiguë à la charge du générateur | Arrêt explicite, reformulation bornée ou clarification |
+| Citation transmise telle quelle | Validation de la référence complète dans le lot |
 
-## C. Technologies et fondements
+Exemple synthétique. « PX-12 ; LM-04 » suit deux recherches PostgreSQL et réserve une preuve de chacune avant de remplir le lot. Un générateur de démonstration affiche un extrait et sa référence. Il n’effectue aucune inférence sémantique.
 
-Un RAG linéaire suit un ordre fixé. Un graphe organise le parcours en **nœuds** qui transforment un **état partagé** et en **arêtes** qui choisissent l’étape suivante. **LangGraph** est la cible pour représenter les décisions, inspecter les transitions et préparer la reprise du ticket 4. Un pipeline Python est l’alternative pour un parcours simple. LangChain est envisagé lorsqu’une intégration fournit un contrat utile.
+## Technologies et responsabilités
 
-Le LLM pourra classifier une intention ambiguë, proposer une décomposition ou reformuler et rédiger. Python validera les structures, autorisera les routes, comparera les résultats aux preuves disponibles, tiendra les compteurs, bornera les appels et décidera de la terminaison. Un **appel d’outil** est une demande structurée à une fonction. À ce stade les outils du graphe servent à lire le corpus et à rechercher des preuves. La vérification finale s’appuie sur des règles déterministes de format et de provenance et, si nécessaire, sur une évaluation encadrée du soutien de l’affirmation.
-
-## D. Architecture avant et après
+- **Machine à états.** Chaque nœud lit un état et choisit l’étape suivante. La trace `trace` liste les nœuds visités. Les arêtes conditionnelles s’appuient sur un verdict, un budget ou une erreur.
+- **LangGraph.** Bibliothèque de graphes de workflow avec nœuds, arêtes, interruptions et checkpoints. [L’adaptateur](../src/maintidoc/langgraph_adapter.py) compile les mêmes étapes dans un `StateGraph`. Les fonctions métier appartiennent au [workflow Python](../src/maintidoc/workflow.py), de sorte que PostgreSQL et les contrôles se testent sans le moteur de graphe.
+- **LangChain.** Ensemble de contrats et d’intégrations pour les modèles et outils. L’application emploie directement le contrat Python `LanguageProvider`. Un fournisseur réel pourra l’implémenter au-dessus d’un modèle local approuvé. Le backend de démonstration est le seul fournisseur configuré.
+- **Appel d’outil.** Le nœud `retrieve` appelle une fonction typée et choisie par Python. Au ticket 3 ce sont les recherches documentaires. La latence SQL est bornée par `statement_timeout` à cinq secondes par instruction dans le parcours de retrieval. Un futur adaptateur de modèle devra appliquer son propre délai d’inférence.
+- **Citation et contradiction.** Le contrôle exige une citation du lot pour une réponse et écarte des révisions différentes du même document dans une réponse. Un fournisseur peut aussi rendre un verdict contradictoire. Une référence valide établit la provenance et le soutien d’une affirmation reste à vérifier.
 
 ```mermaid
 flowchart LR
-    B["Avant prévu<br/>Question puis recherche et réponse"] --> G["Après · graphe avec état"]
-    G --> S["Recherche ciblée"]
-    G --> C["Clarification"]
-    G --> F["Réponse vérifiée"]
+    Q["Question"] --> L["Fournisseur · intention et décomposition"]
+    L --> P["Python · contrôle de stratégie et budgets"]
+    P --> D["PostgreSQL · preuves"]
+    D --> A["Fournisseur · évaluation et rédaction"]
+    A --> V["Python · cohérence et citations"]
+    V --> R["Réponse ou état terminal"]
 ```
 
-Le graphe appelle le contrat de retrieval du ticket 2. Il choisit la stratégie et le résultat sans coupler la base vectorielle aux décisions du LLM.
+Le fournisseur interprète la langue. Les requêtes, contraintes, verdicts admissibles et effets restent contrôlés par le code. Le fixture de démonstration est une implémentation déterministe distincte.
 
-## E. Flux et état
+## Architecture avant et après
+
+```mermaid
+flowchart LR
+    B["Avant · requête vers retrieval"] --> C["Liste de preuves"]
+    Q["Après · question et contexte"] --> W["Workflow et état"]
+    W --> T["Retrieval du ticket 2"]
+    T --> W
+    W --> V["Réponse citée ou clarification"]
+```
+
+Le nouveau workflow compose le retrieval existant sans déplacer les données.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Analyser
-    Analyser --> Clarifier: information indispensable
-    Analyser --> Rechercher: question exploitable
-    Rechercher --> Evaluer
-    Evaluer --> Reformuler: preuve faible et budget disponible
-    Reformuler --> Rechercher: compteur incrémenté
+    [*] --> Recevoir
+    Recevoir --> Analyser: entrée et fournisseur valides
+    Recevoir --> Fin: entrée invalide ou fournisseur absent
+    Analyser --> Router
+    Router --> Decomposer: demande complexe
+    Router --> Chercher: demande simple
+    Router --> Fin: intention ambiguë ou non prise en charge
+    Decomposer --> Chercher
+    Chercher --> Evaluer
+    Chercher --> Fin: erreur de données
+    Evaluer --> Reformuler: preuves insuffisantes avec budget
+    Reformuler --> Chercher: nouvelles sous-questions
+    Reformuler --> Fin: aucune nouvelle formulation
     Evaluer --> Rediger: preuves suffisantes
-    Evaluer --> Clarifier: budget épuisé ou ambiguïté
+    Evaluer --> Fin: ambiguïté, contradiction ou budget épuisé
     Rediger --> Verifier
-    Verifier --> Repondre: preuve valide
-    Verifier --> Clarifier: preuve insuffisante
-    Repondre --> [*]
-    Clarifier --> [*]
+    Verifier --> Fin: réponse validée ou citation refusée
+    Fin --> [*]
 ```
 
-Le chemin de relance consomme un budget à chaque retour. Les délais et les limites d’appels s’appliquent aussi aux erreurs. Une clarification termine l’exécution courante.
+Le compteur de relances vaut de zéro à trois. Pour trois relances, le nombre de passages dans la recherche vaut au plus quatre. Avec quatre sous-questions au plus, cela donne au plus 16 appels au retrieval. Une seconde barrière limite les transitions à `12 + 3 × max_retries`.
 
-| Champ proposé | Rôle |
+### État partagé
+
+| Champs | Responsable et durée |
 | --- | --- |
-| Question, intention, sous-questions | Entrée et stratégie de recherche. |
-| Candidats, références et évaluation | Justification des routes et contexte de génération. |
-| Tentatives, appels et échéance | Limites évaluées par Python à chaque transition pertinente. |
-| Réponse, statut et motif terminal | Contrat de restitution et trace observable. |
+| `query`, `context` | Entrée de la requête, conservée jusqu’à la fin. Au plus huit entrées de contexte. |
+| `intent`, `strategy`, `subqueries` | Analyse et routage. Les sous-questions peuvent être remplacées lors d’une relance. |
+| `retrieved`, `evidence`, `assessment` | Retrieval et évaluation. `retrieved` contient les résultats du dernier passage. Les preuves choisies sont dédupliquées et bornées. |
+| `retries`, `node`, `trace` | Python, bornes et transitions. |
+| `response`, `citations`, `status`, `error` | Rédaction suivie du contrôle, puis résultat terminal. |
+| `provider_mode` | Identifie le fournisseur réel configuré ou la démonstration déterministe. |
 
-## F. Plan
+```mermaid
+sequenceDiagram
+    actor U as Utilisateur
+    participant W as Workflow Python
+    participant L as Fournisseur de langage
+    participant D as PostgreSQL
+    U->>W: Deux demandes
+    W->>L: Décomposer
+    L-->>W: Liste de sous-questions
+    loop Au plus quatre sous-questions
+        W->>D: Rechercher et collecter des preuves
+        D-->>W: Candidats sourcés
+    end
+    alt preuves insuffisantes et budget disponible
+        W->>L: Reformuler
+        L-->>W: Nouvelles questions ou arrêt
+        W->>D: Relancer dans la limite configurée
+    else preuves suffisantes
+        W->>L: Rédiger à partir des preuves
+        W->>W: Vérifier la version et les citations
+    end
+    W-->>U: Réponse ou motif terminal
+```
 
-| Étape | Acceptation |
+Le lot retient au moins un candidat par sous-question avant de remplir le budget total. [Traces illustratives des chemins exécutés par les tests](assets/ticket3/traces.md).
+
+## Jalons, tests et limites
+
+| Jalon | Résultat |
 | --- | --- |
-| T3.1 · Définir état et contrats | Transitions et responsabilités LLM/Python revues. |
-| T3.2 · Brancher la recherche et les routes | Recherche simple et décomposition reproductibles. |
-| T3.3 · Borner clarification et relance | Preuve de terminaison sur chemins normaux, erreur et saturation. |
-| T3.4 · Vérifier le résultat | Les citations incohérentes entraînent le résultat terminal prévu. |
+| T3.1 · Paquets | LangGraph, LangChain, Streamlit absents. Aucune installation requise pour le workflow Python. |
+| T3.2–T3.4 · État, étapes, transitions | Livrés dans `workflow.py`. Les états illisibles, citations incohérentes et erreurs de données ont des issues terminales. |
+| T3.5 · Fournisseur | `LanguageProvider` injectable et `FixtureLanguageProvider` pour les démonstrations. `workflow` sans fournisseur termine avec `provider_unavailable`. |
+| T3.6 · Vérifications | **6 tests réussis**. PostgreSQL réel pour réponse directe, décomposition, ambiguïté, contradiction, relance et rejet d’une citation. Injection d’une erreur de connexion et absence de LangGraph testées. |
+| T3.7 · Documentation | État, architecture, transitions et [traces](assets/ticket3/traces.md) documentés. |
 
-## G. Documentation d’implémentation
+Depuis la racine avec PostgreSQL disponible, rejouer `uv run --no-sync --offline --env-file .env pytest -q tests/test_workflow.py`. Après indexation des PDF synthétiques, le CLI `python -m maintidoc workflow 'PX-12' --fixture-ai` produit une trace et des références. Le drapeau `--langgraph` exige le paquet. Le test réel du graph adapter et un fournisseur de langue configuré sont les blocages externes. La vérification sémantique des affirmations reste à qualifier.
 
-La machine d’états est proposée. Les versions, types, nœuds, points d’entrée et exemples de traces seront renseignés en phase d’implémentation.
+## Présentation et questions d’entretien
 
-## H. Tests et validation
+Montrer la même demande d’abord dans le retrieval puis dans le workflow. Ouvrir la trace d’une relance réussie puis une citation de mauvaise révision qui bloque la réponse.
 
-Couvrir question simple, décomposition, recherche infructueuse, erreur de modèle, délai, format inattendu, preuves insuffisantes et plafonds. Mesurer les appels et traces par scénario. Résultats à produire.
-
-## I. Démonstration
-
-Rejouer une recherche directe, une relance suivie d’une réponse et une clarification. Montrer les transitions et le compteur. Les commandes seront renseignées une fois le graphe exécutable.
-
-## J. Synthèse technique
-
-La présentation suivra un état entre l’analyse, la preuve et la réponse. Questions de revue et réponses de principe.
-
-1. **Que contient un état ?** Les entrées, artefacts, décisions et limites dont les étapes suivantes ont besoin.
-2. **Qui décide du nombre de relances ?** Python applique les limites configurées.
-3. **Quand décomposer ?** Quand des sous-questions distinctes exigent des preuves différentes.
-4. **Pourquoi valider en Python ?** Le format, les limites et l’existence d’une source ont des règles reproductibles.
-5. **Quelle condition force l’arrêt ?** Un état terminal, un budget épuisé ou une échéance atteinte déclenche le résultat prévu.
+1. **Pourquoi limiter la boucle ?** Pour plafonner les appels et produire une issue exploitable si les preuves manquent.
+2. **Qui choisit les routes permises ?** Python contrôle la liste des stratégies et les transitions. Le fournisseur ne propose qu’une valeur.
+3. **Que signifie une citation valide ?** Le document, la révision, le contenu, la page et le type correspondent au lot.
+4. **Pourquoi un adaptateur LangGraph séparé ?** Les règles et les services se testent même si le moteur est absent.
+5. **Le fixture raisonne-t-il sur les images ?** Il restitue des références et des extraits contrôlés. Le pilotage du workflow est testé indépendamment d’une inférence réelle.

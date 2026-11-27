@@ -71,7 +71,7 @@ L’ingestion prépare les preuves et leur provenance. Le workflow traite ensuit
 | --- | --- | --- |
 | [1 · Industrialiser le stockage vectoriel](ticket1.md) | VALIDATED | Périmètre stockage. Suite existante de 27 tests rejouée, redémarrage compris. Validation sémantique et corpus réel en attente. |
 | [2 · Améliorer la recherche multimodale](ticket2.md) | IMPLEMENTED — EXTERNAL VALIDATION PENDING | Six variantes et mesures par phase disponibles. Le [manifeste CPU](ticket2-manifest.json) reste soumis à accord pour les modèles et l’OCR réels. |
-| [3 · Ajouter l’orchestration agentique](ticket3.md) | PLANNED | Après validation du ticket 2, rendre le choix de recherche et les relances explicites et bornés. |
+| [3 · Ajouter l’orchestration agentique](ticket3.md) | PARTIALLY IMPLEMENTED — EXTERNAL DEPENDENCY MISSING | Workflow Python testé sur PostgreSQL. Adaptateur livré, LangGraph réel et fournisseur LLM à qualifier. |
 | [4 · Connecter MCP](ticket4.md) | PLANNED | Après validation du ticket 3, consulter les données métier et créer des tickets après approbation. |
 
 Le ticket 1 définit une référence reproductible à partir de laquelle le ticket 2 pourra mesurer ses changements. Le ticket 3 orchestre le contrat de retrieval validé. Le ticket 4 ajoute des outils métier au graphe et sécurise la frontière d’écriture. Les notes des tickets 2 à 4 couvrent leur préparation et seront détaillées à l’ouverture de chaque phase. Le fine-tuning, l’évaluation exhaustive, la gouvernance avancée et le déploiement final restent hors périmètre.

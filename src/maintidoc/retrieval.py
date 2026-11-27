@@ -207,6 +207,7 @@ def retrieve(
     # This operation owns its transaction and needs an idle connection.
     with conn.transaction():
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        conn.execute("SET LOCAL statement_timeout = '5s'")
         for branch in branches:
             if branch == "lexical":
                 rankings[branch] = search_lexical(conn, query, **filters)

@@ -16,6 +16,8 @@ from .ocr import OcrSettings
 from .providers import ProviderConfig
 from .retrieval import ROUTES, retrieve
 from .vectors import search_vectors
+from .workflow import Workflow
+from .workflow_fixture import FixtureLanguageProvider
 
 
 def main() -> None:
@@ -57,6 +59,11 @@ def main() -> None:
     query_models = retrieval.add_mutually_exclusive_group()
     query_models.add_argument("--models", type=Path)
     query_models.add_argument("--fixture-vectors", action="store_true")
+    workflow_args = commands.add_parser("workflow", help="run the bounded document workflow")
+    workflow_args.add_argument("question")
+    workflow_args.add_argument("--source")
+    workflow_args.add_argument("--fixture-ai", action="store_true")
+    workflow_args.add_argument("--langgraph", action="store_true")
     args = parser.parse_args()
 
     text, image = FixtureTextEmbedder(), FixtureImageEmbedder()
@@ -76,6 +83,28 @@ def main() -> None:
                 result = list_revisions(conn, args.source)
             elif args.command == "delete":
                 result = {"deleted": delete_document(conn, args.source)}
+            elif args.command == "workflow":
+                workflow = Workflow(
+                    lambda question, strategy: retrieve(
+                        conn, question, mode=strategy, source_key=args.source,
+                        synthetic=True if args.fixture_ai else None,
+                    ),
+                    FixtureLanguageProvider() if args.fixture_ai else None,
+                )
+                if args.langgraph:
+                    from .langgraph_adapter import run_langgraph
+
+                    state = run_langgraph(workflow, args.question)
+                else:
+                    state = workflow.run(args.question)
+                result = {
+                    "engine": "langgraph" if args.langgraph else "python_reference",
+                    "provider_mode": state.provider_mode, "status": state.status, "error": state.error,
+                    "trace": state.trace, "strategy": state.strategy, "intent": state.intent,
+                    "subqueries": state.subqueries, "retries": state.retries, "assessment": state.assessment,
+                    "response": state.response, "citations": [asdict(item) for item in state.citations],
+                    "evidence": [asdict(item) for item in state.evidence],
+                }
             elif args.command == "index-retrieval":
                 ocr = OcrSettings.from_directory(args.tessdata) if args.tessdata else None
                 with redirect_stdout(sys.stderr):
