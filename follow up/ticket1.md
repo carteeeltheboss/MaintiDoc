@@ -4,7 +4,7 @@
 
 | Champ | Contenu |
 | --- | --- |
-| Statut | **UNDER REVIEW**. Stockage vérifié sur corpus synthétique et vrai PostgreSQL. Modèles réels et corpus autorisé en attente. |
+| Statut | **VALIDATED** pour le stockage. PostgreSQL réel, corpus synthétique et reprise vérifiés lors de la revue. Pertinence sémantique et corpus industriel en attente. |
 | Objectif | Établir le premier stockage vectoriel de MaintiDoc, avec une branche texte et une branche image, des références traçables et un cycle de vie durable. |
 | Prérequis | Python, Docker Compose et un corpus synthétique local pour le développement. La validation sur des manuels réels nécessite un corpus autorisé à fournir ultérieurement. |
 | Dépendances | Premier ticket. Les identifiants, preuves et requêtes vectorielles servent au ticket 2. |
@@ -401,7 +401,7 @@ La revue a comparé le débit du CLI à son contrat JSON, les contraintes SQL au
 
 ## H. Tests et validation
 
-La dernière suite complète a donné **20 passed en 9,35 s** avec le redémarrage activé. Les tests utilisent le PostgreSQL du projet, sauf les tests unitaires de PDF et de validation de vecteurs. Toutes les preuves applicatives sont issues du corpus synthétique.
+La dernière suite complète a donné **22 passed en 8,59 s** avec le redémarrage activé. Les tests utilisent le PostgreSQL du projet, sauf les tests unitaires de PDF et de validation de vecteurs. Toutes les preuves applicatives sont issues du corpus synthétique.
 
 | Type | Scénario rejoué | Résultat observé |
 | --- | --- | --- |
@@ -413,6 +413,23 @@ La dernière suite complète a donné **20 passed en 9,35 s** avec le redémarra
 | Sécurité locale | Mauvais profil, PDF non marqué présenté au mode fixture, mot de passe local. | Refus explicites. Port limité à loopback et secrets exclus de Git. |
 
 Limites. La sortie du CLI ne mesure pas la pertinence en langue naturelle. Les adaptateurs et poids des modèles réels, l’évaluation sur manuels autorisés et la performance sur un corpus de taille réelle restent à valider. Le test de concurrence couvre le lecteur pendant une publication. Le verrou d’écriture est global pour cette base locale et son coût à plusieurs auteurs reste à mesurer.
+
+### Revue avant le ticket 2
+
+La revue a suivi les huit commits d’implémentation et confronté chaque jalon aux commandes et aux tests actuels.
+
+| Commit | Vérification |
+| --- | --- |
+| `f78b119` | Dépendances verrouillées et rejouées hors ligne. Compose valide, PostgreSQL 17.12 et pgvector 0.8.7, liaison `127.0.0.1:55432` et volume nommé `maintidoc_postgres-data`. |
+| `879d366` | Migration initiale rejouée sans modifier le registre. Schéma isolé créé par les tests, profils et modalités contrôlés. |
+| `340c01c` | Corpus synthétique étiqueté, extraction native des tables et des figures, checksums et repères stables, rejets des PDF invalides. |
+| `883429d` | Dimensions et résultats déterministes. Une mutation du dictionnaire imbriqué changeait l’identité après construction. Reproduction confirmée puis correction par instantané JSON immuable. |
+| `fcb68be` | Classement cosinus exact, filtres, rejet des mauvaises dimensions et séparation des profils. |
+| `8d780ec` | Création, doublon, nouvelle révision, réactivation et suppression couvertes. Une nouvelle régression vérifie le même PDF avec un nouveau profil, sans mélange des espaces. |
+| `35f6c9d` | Reprise après coupure de session, lecteur concurrent cohérent et persistance du texte et de l’image après redémarrage effectif. |
+| `d3b1ee8` | CLI reproduit par les tests. Deux migrations présentes et benchmark rejoué sur deux cycles de contrôle. Le graphique de la campagne initiale est conservé. |
+
+`uv sync --locked --offline --python 3.11`, `docker compose config --quiet`, `docker compose up -d --wait`, `python -m maintidoc migrate` puis la suite avec `MAINTIDOC_TEST_RESTART=1` ont été rejoués. Les variables `TEMP`, `TMP` et `UV_CACHE_DIR` ont été pointées vers des dossiers du dépôt. Le contrôle court du benchmark a retrouvé **552 Kio**. Les chiffres historiques du graphique et les mesures de contrôle portent sur l’infrastructure de stockage et le fixture SHA-256. Le [ticket 2](ticket2.md) séparera la latence d’inférence, la qualité du retrieval et la validation industrielle.
 
 ## I. Démonstration
 
