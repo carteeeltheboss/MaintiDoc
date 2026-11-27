@@ -29,27 +29,38 @@ class ContentItem:
 
 
 @dataclass(frozen=True)
-class ExtractedPdf:
+class PdfSource:
     name: str
     data: bytes
     checksum: str
+
+
+@dataclass(frozen=True)
+class ExtractedPdf(PdfSource):
     page_count: int
     synthetic: bool
     items: tuple[ContentItem, ...]
 
 
-def extract_pdf(path: Path) -> ExtractedPdf:
+def read_pdf(path: Path) -> PdfSource:
     if path.suffix.lower() != ".pdf":
         raise InvalidPdf("Expected a .pdf file")
     with path.open("rb") as file:
         data = file.read(MAX_PDF_BYTES + 1)
     if len(data) > MAX_PDF_BYTES or b"%PDF-" not in data[:1024]:
         raise InvalidPdf("Missing PDF signature or PDF exceeds 32 MiB")
+    return PdfSource(path.name, data, sha256(data).hexdigest())
 
+
+def extract_pdf(path: Path) -> ExtractedPdf:
+    return extract_source(read_pdf(path))
+
+
+def extract_source(source: PdfSource) -> ExtractedPdf:
     items = []
     image_bytes = 0
     try:
-        with pymupdf.open(stream=data, filetype="pdf") as document:
+        with pymupdf.open(stream=source.data, filetype="pdf") as document:
             if document.needs_pass or not 1 <= document.page_count <= MAX_PAGES:
                 raise InvalidPdf("Expected an unencrypted PDF with 1 to 200 pages")
             page_count = document.page_count
@@ -89,4 +100,6 @@ def extract_pdf(path: Path) -> ExtractedPdf:
         raise InvalidPdf("Could not parse PDF") from exc
     if not items:
         raise InvalidPdf("PDF has no supported extractable content")
-    return ExtractedPdf(path.name, data, sha256(data).hexdigest(), page_count, synthetic, tuple(items))
+    return ExtractedPdf(
+        source.name, source.data, source.checksum, page_count, synthetic, tuple(items),
+    )

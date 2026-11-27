@@ -196,9 +196,9 @@ Une requête renvoie des candidats par modalité. Une absence de résultat se di
 | T1.1 · Fondation | Installation verrouillée, configuration Compose, connexion PostgreSQL et extension disponible. | Vérifié |
 | T1.2 · Schéma | Migration SQL rejouable et deux tables vectorielles vérifiées sur la base. | Vérifié |
 | T1.3 · Ingestion | PDF synthétiques extractibles, validation, références et repères stables. | Vérifié |
-| T1.4 · Embeddings | Interfaces et tests déterministes. Approbation préalable pour les téléchargements substantiels. | Interfaces vérifiées. Poids en attente d’accord |
+| T1.4 · Embeddings | Interfaces et tests déterministes. Approbation préalable pour les téléchargements substantiels. | Interfaces vérifiées. Téléchargement reporté |
 | T1.5 · Recherche | Insertion et cosinus exact par modalité, filtres et dimensions. | Vérifié |
-| T1.6 · Cycle de vie | Déduplication, révisions, retrait, rollback et reprise. | À faire |
+| T1.6 · Cycle de vie | Déduplication, révisions, retrait, rollback et nouvelle tentative. | Vérifié |
 | T1.7 · Tests | Suite de tests PostgreSQL et persistance après redémarrage. | À faire |
 | T1.8 · Mesures et revue | Mesures locales, démonstration et revue indépendante de la mise en œuvre. | À faire |
 
@@ -292,6 +292,14 @@ E5-small et CLIP ViT-B/32 sont proposés pour un premier essai. Estimation, hors
 `src/maintidoc/vectors.py` normalise et paramètre le vecteur côté Python. La recherche matérialise les candidats après filtrage par profil, révision active et, si demandé, source, page, type et caractère synthétique. Elle calcule `1 - (embedding <=> requête)` sur chaque candidat, trie par score décroissant et départage par ID. Les index SQL de métadonnées aident à trouver les candidats. Le calcul vectoriel reste exhaustif, sans HNSW ni IVFFlat.
 
 Pour `q=(1,0)`, le test PostgreSQL a classé `(3,0)` à 1 devant `(1,1)` à environ 0,707. Le même test a vérifié les filtres, l’espace image de dimension 3 et le rejet d’un vecteur texte de mauvaise dimension avant requête et par la contrainte SQL. Résultat cumulé **12 passed**.
+
+### T1.6 · Cycle de vie et CLI
+
+`src/maintidoc/documents.py` calcule d’abord l’empreinte des octets. Un doublon actif et compatible revient avec le document propriétaire, sans extraction ni embeddings. Une collision avec la révision active d’une autre source empêche de remplacer silencieusement un document existant. Les UUIDv5 dérivent d’une clé de source, de l’empreinte du PDF et de celle du pipeline. La même révision garde donc les mêmes identifiants au rejeu. Un PDF déjà conservé pour cette source peut redevenir actif avec son ancien ID.
+
+L’extraction et l’encodage précèdent la transaction. Le verrou transactionnel sérialise les courtes publications et suppressions locales. La transaction vérifie le propriétaire de l’empreinte et la révision courante avant d’écrire le PDF, les chunks et les deux branches. Le dernier ordre SQL change la révision active. La suppression met fin à l’ensemble des révisions de cette source par cascade. Un échec de la branche image a été provoqué dans PostgreSQL après les insertions texte. La révision précédente et ses vecteurs sont restés actifs et la tentative suivante a réussi. Le résultat cumulé est **14 passed**.
+
+Le point d’entrée `python -m maintidoc` offre `migrate`, `ingest`, `revisions`, `search` et `delete`. L’utilisation des vecteurs de test doit être explicite à l’import et les PDF doivent porter le marqueur synthétique. Le code d’ingestion accepte des fournisseurs externes conformes aux deux contrats. Suite à la contrainte de connexion, le téléchargement et la validation des modèles réels sont reportés.
 
 ## H. Tests et validation
 
