@@ -195,7 +195,7 @@ Une requête renvoie des candidats par modalité. Une absence de résultat se di
 | --- | --- | --- |
 | T1.1 · Fondation | Installation verrouillée, configuration Compose, connexion PostgreSQL et extension disponible. | Vérifié |
 | T1.2 · Schéma | Migration SQL rejouable et deux tables vectorielles vérifiées sur la base. | Vérifié |
-| T1.3 · Ingestion | PDF synthétiques extractibles, validation, références et identifiants stables. | À faire |
+| T1.3 · Ingestion | PDF synthétiques extractibles, validation, références et repères stables. | Vérifié |
 | T1.4 · Embeddings | Interfaces et tests déterministes. Approbation préalable pour les téléchargements substantiels. | À faire |
 | T1.5 · Recherche | Insertion et cosine exact par modalité, filtres et dimensions. | À faire |
 | T1.6 · Cycle de vie | Déduplication, révisions, retrait, rollback et reprise. | À faire |
@@ -245,6 +245,16 @@ Vérifié sur Python 3.11.9 et Docker Compose 5.5.0. PostgreSQL a répondu en ve
 La migration `src/maintidoc/migrations/001_initial.sql` active pgvector, crée le catalogue, puis relie les tables `text_embeddings` et `image_embeddings` à leurs éléments et profils. La dimension est calculée par PostgreSQL depuis le vecteur et contrôlée par une clé étrangère vers le profil. Une autre clé associe chaque vecteur au profil choisi par sa révision. Les PDF et les images sont des `bytea`. PostgreSQL les conserve avec les données associées, ce qui évite une publication en deux temps entre la base et un dossier de fichiers. Cette approche convient aux petits corpus du ticket. Le coût de stockage sera mesuré.
 
 Exécuter `uv run --locked --env-file .env python -m maintidoc.db`. Un verrou transactionnel sérialise les migrations. Le registre `schema_migrations` conserve le SHA-256 du SQL appliqué et détecte une édition ultérieure. Les tests ont rejoué la migration dans un schéma isolé sur le vrai service et vérifié les deux tables et la distance cosinus. Résultat du jalon **2 passed**.
+
+### T1.3 · Extraction native et corpus synthétique
+
+`src/maintidoc/pdf.py` lit la signature et la taille du fichier, ouvre le flux avec PyMuPDF puis calcule le SHA-256 des octets lus. PyMuPDF utilise le moteur MuPDF pour parcourir le contenu des pages. `get_text("blocks")` fournit le texte et ses coordonnées, `find_tables()` détecte les grilles et `get_text("dict")` fournit les blocs d’image. Le texte est découpé en segments de 1 200 caractères au maximum par bloc. Les tableaux préservent leurs cellules et une représentation textuelle. Les images conservent leurs octets, dimensions et coordonnées. Les pages et éléments sont numérotés à partir de 1.
+
+Exemple de checksum. Le SHA-256 de `abc` commence par `ba7816bf`, celui de `abcd` par `88d4266f`. Une variation d’octets suffit à produire une nouvelle empreinte. Le checksum sert au dédoublonnage, même si le fichier a été renommé. Deux PDF visuellement identiques peuvent avoir des octets différents.
+
+Les limites initiales sont 32 Mio d’entrée, 200 pages et 64 Mio d’images extraites. Le pipeline lève une erreur sur les PDF protégés ou sans contenu exploitable. Les figures purement vectorielles, l’OCR et les tableaux complexes demandent un traitement supplémentaire. Des alternatives comme une extraction avec pdfplumber ou une rastérisation de régions seront à évaluer au ticket 2.
+
+Les trois PDF de [corpus/synthetic](../corpus/synthetic/README.md) représentent deux équipements fictifs et trois révisions. Chaque fichier affiche une mention de simulation et porte le marqueur `MAINTIDOC_SYNTHETIC`. `uv run --locked python scripts/build_synthetic_corpus.py` les régénère. Les tests ont confirmé le tableau, l’image, la page, la stabilité des repères, le changement de checksum entre les révisions et le rejet des entrées invalides. Résultat cumulé **5 passed**.
 
 ## H. Tests et validation
 
