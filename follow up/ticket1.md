@@ -416,6 +416,8 @@ Limites. La sortie du CLI ne mesure pas la pertinence en langue naturelle. Les a
 
 ### Revue avant le ticket 2
 
+Lors de la reprise hors ligne des quatre tickets, les **27 tests du dépôt** sont repassés, dont le redémarrage sans pull de PostgreSQL (8,79 s). Le service a confirmé PostgreSQL 17.12, pgvector 0.8.7 et les migrations `001_initial.sql` et `002_revision_profile_modalities.sql`. Le stockage reste **VALIDATED** sur le périmètre synthétique.
+
 La revue a suivi les huit commits d’implémentation et confronté chaque jalon aux commandes et aux tests actuels.
 
 | Commit | Vérification |
