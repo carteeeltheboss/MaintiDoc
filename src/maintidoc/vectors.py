@@ -44,6 +44,7 @@ def search_vectors(
     page: int | None = None,
     kind: str | None = None,
     synthetic: bool | None = None,
+    profiles: tuple[str, str] | None = None,
 ) -> list[dict]:
     if not 1 <= limit <= 100 or (page is not None and page < 1):
         raise ValueError("Expected limit from 1 to 100 and a positive page")
@@ -64,6 +65,8 @@ def search_vectors(
               AND (%(page)s::integer IS NULL OR c.page = %(page)s)
               AND (%(kind)s::text IS NULL OR c.kind = %(kind)s)
               AND (%(synthetic)s::boolean IS NULL OR r.synthetic = %(synthetic)s)
+              AND (%(text_profile)s::text IS NULL OR r.text_profile_id = %(text_profile)s)
+              AND (%(image_profile)s::text IS NULL OR r.image_profile_id = %(image_profile)s)
         )
         SELECT document_id, source_key, revision_id, content_sha256, source_name, synthetic,
                content_id, page, kind, element_key, text_content, metadata,
@@ -75,4 +78,6 @@ def search_vectors(
     return conn.execute(query, {
         "profile": profile.id, "source": source_key, "page": page, "kind": kind,
         "synthetic": synthetic, "vector": literal, "limit": limit,
+        "text_profile": profiles[0] if profiles else None,
+        "image_profile": profiles[1] if profiles else None,
     }).fetchall()

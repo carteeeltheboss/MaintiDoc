@@ -8,6 +8,7 @@ from uuid import UUID, uuid5
 from psycopg.types.json import Jsonb
 
 from .embeddings import ImageEmbedder, TextEmbedder, fingerprint
+from .ocr import OcrSettings
 from .pdf import EXTRACTION_VERSION, extract_source, read_pdf
 from .vectors import insert_vector, register_profile
 
@@ -52,7 +53,8 @@ def _duplicate(source_key, pipeline, current, owner):
 
 
 def ingest_pdf(
-    conn, path: Path, source_key: str, text: TextEmbedder, image: ImageEmbedder
+    conn, path: Path, source_key: str, text: TextEmbedder, image: ImageEmbedder, *,
+    structured: bool = False, ocr: OcrSettings | None = None,
 ) -> IngestResult:
     source_key = source_key.strip()
     if not 1 <= len(source_key) <= 200:
@@ -60,7 +62,10 @@ def ingest_pdf(
     if text.profile.modality != "text" or image.profile.modality != "image":
         raise ValueError("The text and visual embedding profiles must match their modality")
     source = read_pdf(path)
-    pipeline = fingerprint([EXTRACTION_VERSION, text.profile.id, image.profile.id])
+    version = EXTRACTION_VERSION
+    if structured or ocr is not None:
+        version = [version, "structured-v1", structured, (ocr.fingerprint, ocr.dpi) if ocr else None]
+    pipeline = fingerprint([version, text.profile.id, image.profile.id])
     # A single snapshot avoids comparing a new checksum owner with a stale source row.
     with conn.transaction():
         current, owner = _active_rows(conn, source_key, source.checksum)
@@ -71,7 +76,7 @@ def ingest_pdf(
     document_id = uuid5(DOCUMENT_NAMESPACE, source_key)
     revision_id = uuid5(document_id, f"{source.checksum}:{pipeline}")
     start = perf_counter()
-    pdf = extract_source(source)
+    pdf = extract_source(source, structured=structured, ocr=ocr)
     extracted = perf_counter()
     if not pdf.synthetic and any(
         provider.profile.configuration.get("semantic") is False for provider in (text, image)

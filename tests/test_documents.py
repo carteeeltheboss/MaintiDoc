@@ -193,7 +193,7 @@ def test_persistence_after_docker_compose_restart(database):
     root = CORPUS.parents[1]
     subprocess.run(["docker", "compose", "restart", "db"], check=True, cwd=root, timeout=60)
     subprocess.run(
-        ["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "30"],
+        ["docker", "compose", "up", "-d", "--pull", "never", "--wait", "--wait-timeout", "30"],
         check=True, cwd=root, timeout=60,
     )
     with connect() as restarted:
