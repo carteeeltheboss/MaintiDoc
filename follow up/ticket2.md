@@ -2,11 +2,11 @@
 
 ## A. Identification
 
-**BLOCKED pour la qualification finale.** Le plan a été approuvé avec une contrainte stricte hors ligne. La recherche lexicale, l’extraction native des tableaux, la fusion RRF, la sélection de preuves et le banc d’évaluation sont en place. Les vérifications avec de vrais modèles et de vraies données OCR attendent les ressources locales. Le [ticket 1](ticket1.md) reste la référence du stockage transactionnel.
+**BLOCKED pour la qualification finale.** Les deux commits hors ligne et les 13 questions de référence ont été revus et rejoués. Le [manifeste d’acquisition CPU](ticket2-manifest.json) est proposé à l’approbation. Les vérifications avec de vrais modèles et de vraies données OCR attendent les ressources locales. Le [ticket 1](ticket1.md) reste la référence du stockage transactionnel.
 
 **Prérequis.** Approbation de la stratégie et des dépendances. Pour les essais d’embeddings réels, disposer dans le dépôt des artefacts approuvés et de leurs empreintes. Pour l’OCR, disposer des données linguistiques autorisées. Le corpus industriel reste à fournir.
 
-**Livrables et fin de ticket.** Des recherches exécutables sur les profils réels, un fichier d’annotations figé avant les essais, un comparatif de cinq configurations, des preuves accompagnées de leur provenance et des résultats publiés avec l’environnement de test. Une amélioration annoncée devra être appuyée par les mesures du jeu annoté.
+**Livrables et fin de ticket.** Des recherches exécutables sur les profils réels, un fichier d’annotations figé avant les essais, un comparatif de six configurations, des preuves accompagnées de leur provenance et des résultats publiés avec l’environnement de test. Une amélioration annoncée devra être appuyée par les mesures du jeu annoté.
 
 ## B. Point de départ
 
@@ -20,6 +20,38 @@
 
 Exemple synthétique. « Que signifie PX-11 ? » doit retrouver le code exact dans le tableau de la révision concernée. « Pourquoi la pression de test est-elle basse ? » peut retrouver la même information via son sens. « Montre la figure du panneau et du filtre » appelle des preuves visuelles et une vérification de page. La version de référence doit préciser si la requête cible la révision active ou une révision historique explicitement annotée. La première évaluation cible les révisions actives.
 
+### B.1 · Revue indépendante des commits
+
+| Vérification | Constat |
+| --- | --- |
+| `d8dcd6f` · PostgreSQL, alarmes et tableaux | `search_lexical` utilise `websearch_to_tsquery`, `@@` et `ts_rank_cd` sur les contenus textuels actifs. Les trois interrogations de codes ont remonté la ligne structurée en premier. `PX‑12` correspond à `PX-12`, tandis que `PX-1` et `PX-11` retiré ont déclenché l’insuffisance. L’extraction native garde en-têtes, cellules et coordonnées. |
+| `d8dcd6f` · Fusion, déduplication et citations | Le test à trois listes retrouve les scores RRF et le regroupement explicite légende–figure. Une contribution au plus par branche et par preuve. Les mêmes pages de révisions différentes restent distinctes. Le test de référence accepte l’identité complète dans le lot et rejette une page ou une révision différente. La vérification reste structurelle. |
+| `d8dcd6f` · Compatibilité du stockage | Même schéma et mêmes migrations que le ticket 1. `search_vectors` conserve l’ancien comportement si aucun couple de profils n’est demandé. `retrieve` lit ses branches dans un instantané commun. Les tests de rollback, profil, concurrence de lecture et redémarrage PostgreSQL sont passés. |
+| `8610528` · Reproductibilité | Suite hors ligne avec `MAINTIDOC_TEST_RESTART=1`, **27 réussites en 8,92 s**. L’évaluation lexicale rejouée sur le JSONL inchangé rend **4/9** cas positifs avec Recall@5, MRR et nDCG@5 à **0,444**, et **4/4** statuts négatifs ou ambigus corrects. Le contrôle a mesuré 3,24 ms p50 et 5,76 ms p95 sur un passage de 13 questions. Le graphique existant documente une exécution antérieure. |
+| Écarts avant qualification | Le CLI charge les modèles en CPU et le runner actuel ne propose pas la variante dense + lexicale seule. Il rapporte le rappel au seul `K` choisi et une latence totale par requête, sans séparation des phases ni mesure RAM/VRAM. OCR moteur et qualité sémantique restent à éprouver sur des entrées réelles. |
+
+### B.2 · Les cinq questions positives manquées
+
+| Question et preuve attendue, page 1 active | Résultat du rejeu | Cause relevée dans PostgreSQL | Voie plausible |
+| --- | --- | --- | --- |
+| `paraphrase-fr` · « Quelle anomalie indique une baisse du débit de test ? » → ligne `PX-12`, table ou bloc équivalent de Pompe AXI r2. | Aucun candidat. | La requête FR exige ensemble `quel`, `anomal`, `indiqu`, `baiss`, `deb` et `test`. La ligne contient notamment `deb`, `test` et `reduit`. Les lexèmes exigés manquent, même si le sens est proche. | E5 peut rapprocher « baisse » et « réduit ». Le reranker peut départager des lignes déjà proposées. Le texte est natif, donc l’OCR n’apporte pas ce lien. |
+| `paraphrase-en` · « Which test fault indicates reduced flow? » → même groupe `PX-12` de Pompe AXI r2. | Aucun candidat. | En anglais, `test & fault & indic & reduc & flow` ne correspond pas à la ligne française. Les deux dictionnaires lemmatisent sans traduire. | Embedding multilingue puis éventuellement reranking bilingue sur la ligne récupérée. |
+| `native-en` · « What component is inside the cabinet? » → `armoire:1:text-3-1`, « …comprend un module lampe ». | Aucun candidat. | La requête EN exige `compon`, `insid` et `cabinet`. Les candidats utilisent « comprend », « module » et « lampe ». Même avec la source forcée, la condition FTS reste fausse. | E5 pour l’alignement EN–FR, puis score de pertinence si plusieurs passages sont remontés. |
+| `image-fr` · « Schéma du filtre de la pompe » → `pompe:1:image-9`, Pompe AXI r2. | Aucun candidat. | La requête FR exige `schem & filtr & pomp`. La légende est générique. La preuve annotée est une image, hors des lignes `modality='text'` de FTS. | CLIP texte–image. L’OCR ciblé peut ajouter les mots visibles dans la figure et lier le résultat à son ID. Un reranker textuel seul ne classe pas les pixels. |
+| `image-en` · « Show the orange lamp cabinet diagram » → `armoire:1:image-9`, Armoire LUMA r1. | Aucun candidat. | La requête EN exige `show & orang & lamp & cabinet & diagram`. Le document est en français et l’information visuelle est dans la figure, exclue de FTS. | CLIP multilingue pour la figure, OCR des libellés comme signal complémentaire. Les deux schémas ont un repère orange, donc la couleur seule est insuffisante. |
+
+```mermaid
+flowchart LR
+    Q["Question naturelle"] --> F["FTS · lexèmes reliés par ET"]
+    F --> L["Paraphrase ou changement de langue<br/>Des lexèmes exigés manquent"]
+    Q --> I["Demande de figure"]
+    I --> M["Pixels et libellés dans la figure<br/>Hors de la branche FTS"]
+    L --> S["Voie sémantique à valider"]
+    M --> V["Voie image–texte et OCR ciblé à valider"]
+```
+
+PostgreSQL a effectivement renvoyé zéro candidat pour les cinq cas. Un reranker ne peut rien récupérer depuis une liste vide. Les annotations du jeu de référence restent inchangées.
+
 ## C. Technologies et choix proposés
 
 ### C.1 · Modèles
@@ -29,19 +61,21 @@ Tailles en Mo et Go décimaux d’un fichier de poids ou graphe cité. Ajouter l
 | Rôle et modèle | Paramètres, dimension ou longueur | Artefact et licence | RAM CPU / VRAM GPU estimées | Avantages, limites et décision |
 | --- | --- | --- | --- | --- |
 | Texte · `intfloat/multilingual-e5-small` | 117,65 M · 384 dimensions · 512 tokens | 471 Mo safetensors, 118 Mo ONNX INT8 AVX-512 VNNI · MIT | 1–2 Gio FP32 / 1–2 Gio | **Choix initial.** Français et anglais, entraînement orienté retrieval, faible dimension. Préfixes obligatoires `query:` et `passage:`. Les codes rares et la qualité technique sont à tester. Utiliser la version portable si les instructions CPU de l’export quantifié sont indisponibles. |
-| Texte · `BAAI/bge-m3` | ~568 M estimés d’après les poids FP32 · 1 024 dimensions denses · 8 192 tokens | 2,27 Go, fichier PyTorch publié · MIT | 4–7 Gio / 3–5 Gio en précision réduite à contexte court | Alternative pour des passages plus longs. L’éditeur fournit des évaluations multilingues et trois modes, dense, sparse et multivecteur. Le ticket n’a besoin que du dense. Tester les gains sur le corpus avant de payer le surcoût. |
+| Texte · `intfloat/multilingual-e5-base` | 278,04 M · 768 dimensions · 512 tokens | 1 112 Mo safetensors · MIT | 2–4 Gio / 2–3 Gio FP32 à petit lot | Alternative FR/EN plus grande, même recette E5. Elle imposerait un profil neuf et un contrôle de dimension paramétrable dans l’adaptateur aujourd’hui fixé à 384. Les gains sur le vocabulaire technique restent à mesurer. |
 | Image · CLIP ViT-B/32 + `clip-ViT-B-32-multilingual-v1` | ~151 M estimés pour le fichier CLIP complet + 134,73 M pour l’encodeur texte et sa projection · 512 dimensions · texte multilingue borné à 128 tokens par le modèle | 605 Mo côté image + ~541 Mo côté texte en safetensors, ou ~137 Mo côté texte avec l’export AVX2 INT8 et sa projection · MIT en amont pour CLIP, Apache-2.0 pour le modèle texte aligné | 3–5 Gio / 2–4 Gio pour la paire FP32 à petit batch | **Choix initial.** La fiche officielle décrit l’alignement vers l’encodeur CLIP d’origine et inclut le français. On conserve l’encodeur anglais d’origine uniquement comme référence technique. Les petits symboles et textes sur schémas doivent être testés. La paire a deux références à enregistrer. |
-| Image · `google/siglip2-base-patch16-224` | 375,19 M · 768 dimensions · entrée image 224 px | 1,50 Go safetensors · Apache-2.0 | 4–6 Gio / 3–5 Gio | Alternative bilingue intégrée. Deux tours apprises conjointement, patches de 16 px. L’intérêt sur des schémas annotés reste à mesurer. Le téléchargement est plus lourd que la paire CLIP avec texte quantifié. |
-| Reranking · `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` | 117,64 M · 512 tokens pour la paire · un score | 471 Mo safetensors ou 119 Mo ONNX INT8 AVX2 · Apache-2.0 | 1–2 Gio FP32 / 1–2 Gio | **Choix initial.** mMARCO couvre le français et l’anglais. Coût attendu inférieur au cross-encoder BGE plus grand. Entrées texte et tables sérialisées. Le score doit être évalué sur le vocabulaire de maintenance. |
-| Reranking · `BAAI/bge-reranker-v2-m3` | 567,76 M · 8 194 positions dans la configuration, plafond effectif à tester · un score | 2,27 Go safetensors · Apache-2.0 | 4–7 Gio / 3–5 Gio à contexte court en précision réduite | Alternative multilingue. L’exemple éditeur en Transformers utilise 512 tokens. Une paire longue et un lot important peuvent ralentir le CPU. Les images exigent une représentation textuelle liée ou une voie visuelle distincte. |
+| Image · `google/siglip2-base-patch16-224` | 375,19 M · 768 dimensions · image 224 px · configuration texte 64 tokens | 1,50 Go safetensors · Apache-2.0 | 4–6 Gio / 3–5 Gio | Alternative multilingue intégrée dont FR/EN pour la campagne. Deux tours apprises conjointement, patches de 16 px. Nouvel adaptateur et nouveau profil nécessaires. L’intérêt sur des schémas annotés reste à mesurer. |
+| Reranking · `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` | 117,64 M · 512 tokens pour la paire · un score | 471 Mo safetensors ou 119 Mo ONNX INT8 AVX2 · Apache-2.0 | 1–2 Gio FP32 / 1–2 Gio | **Choix initial.** Modèle annoncé multilingue, avec français et anglais dans mMARCO. Coût attendu inférieur au cross-encoder BGE plus grand. Entrées texte et tables sérialisées. Le score doit être évalué sur le vocabulaire de maintenance. |
+| Reranking · `BAAI/bge-reranker-v2-m3` | 567,76 M · 8 194 positions dans la configuration, plafond effectif à tester · un score | 2,27 Go safetensors · Apache-2.0 | 4–7 Gio / 3–5 Gio à contexte court en précision réduite | Alternative annoncée multilingue. La liste exhaustive des langues de reranking n’a pas été vérifiée. L’exemple éditeur en Transformers utilise 512 tokens. Une paire longue et un lot important peuvent ralentir le CPU. Les images exigent une représentation textuelle liée ou une voie visuelle distincte. |
 
-Sources primaires pour le texte et les fichiers publiés. [E5-small](https://huggingface.co/intfloat/multilingual-e5-small) · [E5 ONNX](https://huggingface.co/intfloat/multilingual-e5-small/tree/main/onnx) · [BGE-M3](https://huggingface.co/BAAI/bge-m3) · [Fichiers BGE-M3](https://huggingface.co/BAAI/bge-m3/tree/main)
+Sources primaires pour le texte et les fichiers publiés. [E5-small](https://huggingface.co/intfloat/multilingual-e5-small) · [E5 ONNX](https://huggingface.co/intfloat/multilingual-e5-small/tree/main/onnx) · [E5-base](https://huggingface.co/intfloat/multilingual-e5-base) · [Poids E5-base](https://huggingface.co/intfloat/multilingual-e5-base/blob/main/model.safetensors)
 
 Sources primaires pour les modèles visuels. [CLIP d’origine et licence](https://github.com/openai/CLIP) · [Poids CLIP au format safetensors](https://huggingface.co/sentence-transformers/clip-ViT-B-32/tree/main/0_CLIPModel) · [CLIP multilingue et alignement](https://huggingface.co/sentence-transformers/clip-ViT-B-32-multilingual-v1) · [Export ONNX de la tour texte](https://huggingface.co/sentence-transformers/clip-ViT-B-32-multilingual-v1/tree/main/onnx) · [SigLIP 2](https://huggingface.co/google/siglip2-base-patch16-224) · [Poids SigLIP 2](https://huggingface.co/google/siglip2-base-patch16-224/blob/main/model.safetensors) · [Configuration SigLIP 2](https://huggingface.co/docs/transformers/en/model_doc/siglip2)
 
 Sources primaires pour le reranking. [mMiniLM et modèle mMARCO](https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1) · [Corpus mMARCO](https://github.com/unicamp-dl/mMARCO) · [Tokenizer mMiniLM](https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1/blob/main/tokenizer_config.json) · [Exports ONNX mMiniLM](https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1/tree/main/onnx) · [BGE reranker](https://huggingface.co/BAAI/bge-reranker-v2-m3) · [Configuration BGE reranker](https://huggingface.co/BAAI/bge-reranker-v2-m3/blob/main/config.json)
 
-**Budget pour la proposition.** Environ **1,33 Go de poids** avec E5 FP32, la paire CLIP avec texte INT8 AVX2 et mMiniLM INT8 AVX2. Environ **0,98 Go** si l’export INT8 d’E5 convient aussi au CPU, ou **2,09 Go** pour les trois familles en FP32. Ces totaux excluent les wheels, tokenizers et caches. Les téléchargements peuvent se faire par étapes, ou les artefacts peuvent être fournis localement dans le dépôt. La tour texte visuelle INT8 garde la projection publiée de 768 à 512 dimensions. Elle sera qualifiée avec le checkpoint image exact avant tout choix de profil stable.
+**Choix pour la qualification.** Garder E5-small, la paire CLIP multilingue et mMiniLM mMARCO, avec les adaptateurs safetensors CPU déjà préparés. E5-small et E5-base emploient PyTorch et Transformers. La paire CLIP ajoute Sentence Transformers pour la projection et Pillow pour le décodage RGB. SigLIP 2 pourrait utiliser PyTorch, Transformers et Pillow avec un nouveau wrapper. Les deux rerankers sont des classifieurs à logit unique avec PyTorch et Transformers. L’adaptateur actuel plafonne mMiniLM à 256 tokens pour la paire, par rapport aux 512 du tokenizer. Pour BGE, l’essai doit confirmer la limite exploitable sur les passages longs.
+
+Les alternatives INT8 demandent ONNX Runtime, un adaptateur et une qualification de précision. Les exports E5 et CLIP texte ont des exigences CPU différentes. Le [manifeste de qualification](ticket2-manifest.json) désigne uniquement les artefacts FP32 des modèles retenus et le runtime CPU vérifié sur métadonnées.
 
 ### C.2 · Dépendances envisagées
 
@@ -56,6 +90,14 @@ Sources primaires pour le reranking. [mMiniLM et modèle mMARCO](https://hugging
 | pytest, bibliothèque standard Python | Tests de contrats, annotations JSONL et métriques reproductibles. La première version peut calculer les métriques en Python. Comparaison possible avec un outil spécialisé si nécessaire. |
 
 Les configurations, chemins et caches seront locaux au dépôt, avec poids sous `.local/models/`, caches d’inférence sous `.local/` et fonctionnement hors ligne une fois les artefacts disponibles. Pas de code distant chargé avec les modèles. [Recherche plein texte PostgreSQL 17](https://www.postgresql.org/docs/17/textsearch-controls.html) · [OCR PyMuPDF](https://pymupdf.readthedocs.io/en/latest/faq/index.html#ocr) · [Tesseract tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast)
+
+### C.3 · OCR sur Windows
+
+Le chemin actuel appelle `pymupdf.Pixmap.pdfocr_tobytes(language="fra+eng", tessdata=…)`. Il utilise Tesseract via MuPDF. Sur PyMuPDF **1.26.7** déjà installé, un essai en mémoire avec un dossier local vide a atteint l’initialisation de Tesseract et a signalé l’absence de `fra.traineddata` et `eng.traineddata`. Le parcours prévu ne requiert donc ni `tesseract.exe`, ni nouvelle dépendance Python, ni modification du `PATH`. Un éventuel exécutable autonome relèverait d’un autre adaptateur.
+
+Utiliser les données officielles `tessdata_fast` version **4.1.0**, figées à `65727574dfcd264acbb0c3e07860e4e9e9b22185`. `fra.traineddata` fait **1 130 365 octets**, `eng.traineddata` **4 113 088 octets**. Placer les deux dans `.local/tessdata/` et passer `--tessdata .local/tessdata`. Le manifeste donne les deux empreintes de blob. [OCR de PyMuPDF](https://pymupdf.readthedocs.io/en/latest/faq/index.html#ocr) · [Fichier français](https://github.com/tesseract-ocr/tessdata_fast/blob/65727574dfcd264acbb0c3e07860e4e9e9b22185/fra.traineddata) · [Fichier anglais](https://github.com/tesseract-ocr/tessdata_fast/blob/65727574dfcd264acbb0c3e07860e4e9e9b22185/eng.traineddata)
+
+Dans `ocr.py`, la politique actuelle juge le texte natif utilisable à partir de 24 caractères alphanumériques, avec au plus un caractère de remplacement sur huit. Sinon elle OCRise la page. Sur une page numérique elle ne considère que les régions d’images d’au moins 80 × 35 points dépourvues de texte natif utilisable. La résolution par défaut est 180 DPI et le budget est de 16 millions de pixels par région. La présence de données linguistiques déclenchera le test sur un scan FR/EN et sur une page mixte, avec vérification des coordonnées ramenées au PDF. Une grande image sans texte peut encore entraîner un OCR inutile. Ce seuil se réévalue après mesure.
 
 ## D. Architecture cible
 
@@ -89,6 +131,22 @@ flowchart TB
 ```
 
 Les branches sont indépendantes dans leur logique. Une connexion avec isolation `REPEATABLE READ READ ONLY` permettra de lire les trois listes et leurs preuves dans le même instantané après l’encodage. Avec une seule connexion, les requêtes SQL peuvent rester séquentielles. La simultanéité des requêtes n’est pas une condition de la fusion.
+
+### D.1 · Chargement et mémoire sur le poste cible
+
+Le manifeste vise Windows 11, CPython 3.11 x64, i7-14700HX et 32 Gio de RAM. La RTX 4070 Laptop a 8 Go de VRAM selon la configuration fournie. Le code actuel de `local_models.py` utilise les modèles PyTorch sur CPU et le CLI hybride peut garder les deux encodeurs et le reranker résidents. Pour cette première qualification, provisionner environ **6 à 10 Gio de RAM libre** pour le processus d’inférence selon les lots, en plus de Windows et de PostgreSQL. Cette plage est une estimation. Le profil CPU ne demande pas de VRAM et ne nécessite pas de wheel CUDA.
+
+```mermaid
+flowchart LR
+    L["Poids safetensors dans le dépôt"] --> C["Aujourd’hui · modèles CPU"]
+    C --> P["Mesurer RSS par phase et par processus"]
+    L --> G["Option après mesure · modules CPU résidents"]
+    G --> O["Transférer une tour ou le reranker vers la RTX"]
+    O --> V["Calculer un petit lot puis ramener module et résultats en CPU"]
+    V --> G
+```
+
+Les modèles peuvent être séparés par phase au chargement et à l’indexation. Une option GPU ultérieure déplacerait E5, la tour CLIP utile ou le reranker **un à la fois**, puis ne conserverait que les vecteurs, scores ou candidats en CPU. Les transferts peuvent ralentir les petites requêtes. Mesurer avant de retenir ce mode ou d’ajouter un paquet CUDA. Une estimation par modèle figure en C.1. Pour une future variante GPU, mesurer la mémoire de PyTorch réservée et allouée, ainsi que la marge disponible sur les 8 Go avec Windows actif. Une VRAM non applicable du profil CPU sera indiquée comme telle.
 
 ## E. Flux de données et mécanismes
 
@@ -283,7 +341,7 @@ Les contenus, scores et références nécessaires sont collectés dans le même 
 | T2.4 · Reranking | Score des paires texte/table en top-N, règles de budget visuel et comparaison avant/après. | Logs d’évaluation des rangs, plafond tokens documenté, image sans légende conservée, fallback RRF identifié si erreur. Gain annoncé uniquement si mesuré. |
 | T2.5 · OCR et tables | Texte natif, OCR ciblé, détection des tables, conservation des coordonnées et versionnement. | Cas numérique, scan, étiquette sur page mixte et grille avec unités. OCR évité sur la région native utilisable. Relation en-tête/ligne/cellule testée, correction d’un code faux ou incertain traçable. |
 | T2.6 · Preuves | Définir le contrat, budget et validation des références. | Vérification du document, de la révision, de la page, de l’ID et du type. Test de citation absente et de révision erronée. Une preuve insuffisante produit un motif explicite. |
-| T2.7 · Évaluation | Annoter les questions avant essais, exécuter les cinq configurations et publier leurs mesures. | Jeu synthétique versionné, mêmes filtres, qrels et budgets documentés. Recall@K, MRR, nDCG@K et latences avec scorable counts et cas sans réponse. Résultats industriels en attente. |
+| T2.7 · Évaluation | Conserver le jeu annoté, exécuter les six configurations et publier leurs mesures. | Jeu synthétique versionné, mêmes filtres, annotations et budgets documentés. Recall@1/3/5, MRR, nDCG@5, latences et mémoire avec effectifs et cas sans réponse. Résultats industriels en attente. |
 
 | Jalon | Résultat de la passe hors ligne |
 | --- | --- |
@@ -309,13 +367,81 @@ L’implémentation conserve le schéma PostgreSQL. FTS calcule les lexèmes à 
 
 La voie locale préparée cible **PyTorch CPU et safetensors**. La voie ONNX INT8 étudiée en C reste à implémenter si l’on retient des artefacts quantifiés. Pour qualifier FP32 ultérieurement, les ressources doivent être fournies localement. Sous `.local/models/`, prévoir `e5/`, `clip-image/` avec le contenu de `0_CLIPModel/`, `clip-text/` avec les modules Sentence Transformers y compris la projection, et `reranker/`. Fournir les configurations et tokenizers associés et garder seulement les poids safetensors. Les paquets compatibles doivent être disponibles localement avant leur installation dans l’environnement du dépôt. Fournir les données OCR dans `.local/tessdata/` si la qualification OCR est demandée.
 
+### G.1 · Manifeste d’acquisition, à approuver
+
+Le [manifeste JSON](ticket2-manifest.json) liste chaque URL officielle, version, taille brute, destination et empreinte. Les révisions Hugging Face, le commit Tesseract et les wheels sont figés. Les 30 wheels ont été vérifiés sur leurs métadonnées officielles pour les tags CPython 3.11 Windows AMD64 et les contraintes actives face à l’environnement existant. Cette vérification porte sur les métadonnées, pas sur le chargement des DLL ni sur l’inférence. Le runtime proposé est **PyTorch 2.9.1+cpu**, **Transformers 4.57.6**, **Sentence Transformers 5.1.2**, **Pillow 12.2.0**, avec dépendances transitives verrouillées. `psutil 7.2.2` est prévu pour les mesures RSS et `sentencepiece 0.2.1` couvre le tokenizer local au besoin. [Index CPU officiel PyTorch](https://download.pytorch.org/whl/cpu/torch/) · [Transformers 4.57.6](https://pypi.org/project/transformers/4.57.6/) · [Sentence Transformers 5.1.2](https://pypi.org/project/sentence-transformers/5.1.2/) · [Pillow 12.2.0](https://pypi.org/project/Pillow/12.2.0/)
+
+| Lot | Octets exacts de transfert | Destination |
+| --- | ---: | --- |
+| E5-small, poids et configuration | 492 795 290 | `.local/models/e5/` |
+| CLIP, tour image | 605 162 225 | `.local/models/clip-image/` |
+| CLIP, tour texte et projection | 542 484 123 | `.local/models/clip-text/` |
+| mMiniLM mMARCO, poids et configuration | 492 745 974 | `.local/models/reranker/` |
+| OCR français et anglais | 5 243 453 | `.local/tessdata/` |
+| Wheels Python x64 | 209 073 819 | `.local/wheels/` |
+| **Total** | **2 347 504 884 (~2,35 Go)** | |
+
+Prévoir **4 à 6 Gio supplémentaires** sur disque pour conserver les fichiers, installer les wheels dans `.venv` et absorber les caches et fichiers temporaires. L’estimation exclut la base PostgreSQL existante. Le lot OCR de 5,24 Mo est indépendant des modèles et peut être fourni par transfert local.
+
+Après approbation explicite, le transfert peut se faire depuis une machine connectée, en conservant les chemins du manifeste. Sur une machine autorisée à télécharger, le bloc suivant utilise les URL figées. Il est réservé à l’étape d’acquisition approuvée.
+
+```powershell
+$manifest = Get-Content -Raw 'follow up/ticket2-manifest.json' | ConvertFrom-Json
+$assets = @($manifest.models | ForEach-Object { $_.files }) + @($manifest.ocr.files) + @($manifest.wheels)
+foreach ($asset in $assets) {
+    New-Item -ItemType Directory -Path (Split-Path $asset.destination) -Force | Out-Null
+    Invoke-WebRequest -Uri $asset.url -OutFile $asset.destination -ErrorAction Stop
+}
+```
+
+Vérifier **avant installation**. Pour un fichier LFS ou une wheel, comparer le SHA-256 publié. Pour un fichier normal dans un dépôt Git, comparer le SHA-1 du blob avec préfixe Git, fourni par le serveur. La commande `git hash-object --no-filters` calcule exactement cet identifiant. Le transfert doit garder les octets d’origine, y compris les fins de ligne.
+
+```powershell
+$manifest = Get-Content -Raw 'follow up/ticket2-manifest.json' | ConvertFrom-Json
+$assets = @($manifest.models | ForEach-Object { $_.files }) + @($manifest.ocr.files) + @($manifest.wheels)
+foreach ($asset in $assets) {
+    $path = $asset.destination
+    if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -ne $asset.bytes) {
+        throw "Fichier absent ou taille incorrecte : $path"
+    }
+    if ($asset.sha256) {
+        $expected = $asset.sha256
+        $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+    } elseif ($asset.integrity.algorithm -eq 'git-blob-sha1') {
+        $expected = $asset.integrity.digest
+        $actual = git hash-object --no-filters -- $path
+        if ($LASTEXITCODE -ne 0) { throw "Hash Git impossible : $path" }
+    } else {
+        $expected = $asset.integrity.digest
+        $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+    }
+    if ($actual -ine $expected) { throw "Empreinte incorrecte : $path" }
+}
+$env:UV_CACHE_DIR = Join-Path (Get-Location) '.uv-cache'
+$env:TEMP = Join-Path (Get-Location) '.local/tmp'
+$env:TMP = $env:TEMP
+New-Item -ItemType Directory -Path $env:TEMP -Force | Out-Null
+$manifest.wheels | ForEach-Object { "$($_.name)==$($_.version) --hash=sha256:$($_.sha256)" } |
+    Set-Content -Encoding ascii '.local/ticket2-runtime.txt'
+uv pip install --python .venv/Scripts/python.exe --offline --no-index --no-deps --find-links .local/wheels --require-hashes -r .local/ticket2-runtime.txt
+uv pip check --python .venv/Scripts/python.exe
+```
+
+Les commandes ci-dessous illustrent l’exécution hors ligne après réception et contrôle. `--no-sync` conserve les auxiliaires installés depuis le manifeste. L’évaluation dans cette version lance cinq variantes. La sixième et les mesures par phase sont des tâches de qualification.
+
+```powershell
+uv run --no-sync --offline --env-file .env python scripts/evaluate_retrieval.py --models .local/models
+uv run --no-sync --offline --env-file .env python -m maintidoc index-retrieval corpus/synthetic/pompe-axi-r2.pdf --source pompe --models .local/models --tessdata .local/tessdata
+uv run --no-sync --offline --env-file .env python -m maintidoc retrieve 'Schéma du filtre de la pompe' --mode hybrid --models .local/models --rerank
+```
+
 ## H. Évaluation et validation
 
 ```mermaid
 flowchart LR
     Q["Questions synthétiques annotées avant les essais"] --> D["Annotations et version du corpus figées"]
-    D --> R["Cinq variantes avec les mêmes questions"]
-    R --> M["Recall@K, MRR, nDCG@K et latences"]
+    D --> R["Six variantes et sous-ensembles explicites"]
+    R --> M["Recall@1, @3, @5 · MRR · nDCG@5<br/>Latences et mémoire"]
     M --> A["Comparer par catégorie et analyser les échecs"]
 ```
 
@@ -329,21 +455,44 @@ Construire un jeu versionné en JSONL. Chaque entrée porte ID, langue, tags, qu
 | Ambiguïté | « Que signifie le voyant ? » dans un lot avec plusieurs équipements → clarification attendue. |
 | Absence | Code synthétique inexistant et question hors corpus → aucun élément pertinent et abstention attendue. |
 
-Comparer dense seul, lexical seul, visuel seul sur le sous-ensemble concerné, hybride RRF, puis hybride avec reranking. Pour les comparaisons agrégées, indiquer le dénominateur de chaque variante et de chaque sous-ensemble. Ne pas comparer un score visuel évalué sur un sous-ensemble à un score toutes catégories.
+| Variante finale | Candidats et périmètre |
+| --- | --- |
+| 1 · Lexicale | FTS et codes exacts. Les deux questions d’image restent des échecs sur le rapport toutes questions et servent de contraste. |
+| 2 · Sémantique texte | E5 et cosinus, liste texte. Rapporter aussi le sous-ensemble des trois échecs textuels du lexical. |
+| 3 · Visuelle | CLIP. Mesures de pertinence seulement pour les deux questions d’image annotées. |
+| 4 · Fusion texte | RRF des listes dense et lexicale, mêmes filtres et même instantané. Variante à ajouter au runner. |
+| 5 · Fusion multimodale | RRF des listes dense, lexicale et visuelle. |
+| 6 · Multimodale avec reranking | Mêmes candidats et budget que 5, cross-encoder texte et tableaux. Garder l’ordre des preuves visuelles, avec légendes liées évaluables à part. |
 
-- **Recall@K** compte les groupes pertinents retrouvés parmi les (K) premiers, divisés par le nombre attendu. Deux preuves attendues et une trouvée donnent 0,5.
+Comparer les variantes sur les mêmes questions et même périmètre pour chaque indicateur. Publier l’effectif de chaque sous-ensemble et signaler les mesures sans objet. Les négatifs et questions ambiguës sont rapportés à part, notamment lorsque la variante ne possède pas de voie de décision lexicale.
+
+- **Recall@1, @3, @5** compte les groupes pertinents retrouvés parmi les 1, 3 ou 5 premiers, divisés par le nombre attendu. Deux preuves attendues et une trouvée donnent 0,5.
 - **MRR** moyenne le réciproque du premier rang pertinent. Les premiers rangs 2 et 4 donnent `(1/2 + 1/4)/2 = 0,375`. Sans résultat sur une question positive, la contribution vaut 0.
-- **nDCG@K** divise le classement pondéré par son classement idéal. Le gain au rang (i) est `(2^rel_i − 1)/log2(i+1)`. Ainsi une pertinence 3 au rang 2 contribue environ 4,42, contre 7 au premier rang.
-- **Latences** relever p50/p95 avec suffisamment de répétitions, à chaud et chargement des modèles séparé. Consigner CPU/GPU, batch, longueurs, versions et filtres. Décrire l’incertitude des petits échantillons.
+- **nDCG@5** divise le classement pondéré par son classement idéal. Le gain au rang (i) est `(2^rel_i − 1)/log2(i+1)`. Ainsi une pertinence 3 au rang 2 contribue environ 4,42, contre 7 au premier rang.
+- **Latences** séparer chargement à froid, génération du vecteur de requête E5 et CLIP, requêtes SQL et fusion, reranking et parcours complet. Séparer aussi le temps des embeddings de corpus à l’indexation. Utiliser deux échauffements, puis au moins dix répétitions par question et variante, avec versions, CPU/GPU, taille de lot, threads et filtres consignés. Publier p50 et p95, en gardant les métriques de pertinence calculées une fois par question.
+- **Mémoire** mesurer RSS au démarrage, après chaque chargement et au pic par phase, avec `psutil` et un processus isolé par variante. Documenter la cadence d’échantillonnage et les valeurs de référence. En CPU, VRAM sans objet. En éventuel GPU, synchroniser les mesures et séparer pic PyTorch alloué, pic réservé et marge disponible sur la carte.
 - **Sans preuve ou ambigu** rapporter le taux d’abstention ou de clarification attendue, les faux positifs et l’effectif. Exclure des moyennes qui exigent une référence positive. Dédupliquer par groupe de preuve avant les métriques.
 
 **Résultat mesuré hors ligne.** Avec `K=5`, la branche lexicale a retrouvé le groupe attendu sur **4 des 9** questions positives. Recall@5, MRR et nDCG@5 valent chacun **0,444**. Les quatre cas négatifs ou ambigus ont donné le statut attendu. Les trois questions de code ont la bonne première preuve. Les reformulations sans recouvrement lexical et les deux demandes de figure illustrent les limites de ce parcours. Les doublons d’un même groupe sont comptés une seule fois dans les gains, en conservant le rang réellement occupé.
 
 ![Latence mesurée de la recherche lexicale](assets/ticket2/lexical-latency.svg)
 
-Un passage sur 13 questions donne **2,36 ms p50** et **4,99 ms p95**. Cela mesure l’appel SQL et la sélection des preuves lexicales sur ce petit corpus, sans encodage. Le nombre d’observations est insuffisant pour établir un p95 de production. Le mode de diagnostic a aussi rejoué dense, visuel et hybride avec le fixture SHA-256. Les scores de ce mode ne disent rien sur la qualité sémantique. Le comparatif réel à cinq variantes, l’annotation d’un jeu séparé de réglage et les graphiques associés restent en attente.
+Le passage représenté donne **2,36 ms p50** et **4,99 ms p95** sur 13 questions. Cela mesure l’appel SQL et la sélection des preuves lexicales sur ce petit corpus, sans encodage. Le nombre d’observations est insuffisant pour établir un p95 de production. Le mode de diagnostic a aussi rejoué dense, visuel et hybride avec le fixture SHA-256. Les scores de ce mode ne disent rien sur la qualité sémantique. Le comparatif réel à six variantes, l’annotation d’un jeu séparé de réglage et les graphiques associés restent en attente.
 
-La suite d’intégration, avec redémarrage PostgreSQL activé, a produit **27 tests réussis**. Un rejeu CLI séparé a vérifié l’import structuré, la ligne exacte de l’alarme et la sortie hybride étiquetée fixture. La validation Tesseract sur pixels réels, l’inférence des adaptateurs et la comparaison multilingue restent à exécuter.
+La suite d’intégration, avec redémarrage PostgreSQL activé, a produit **27 tests réussis**. Un rejeu CLI séparé avait vérifié l’import structuré, la ligne exacte de l’alarme et la sortie hybride étiquetée fixture. La validation Tesseract sur pixels réels, l’inférence des adaptateurs et la comparaison multilingue restent à exécuter.
+
+### H.1 · Acceptation fixée avant la campagne
+
+| Contrôle | Critère proposé |
+| --- | --- |
+| Exact et révisions | Les trois cas de code déjà réussis gardent la première preuve correcte dans la configuration retenue. Une citation de révision inactive, d’une mauvaise page ou absente du lot est rejetée. |
+| Paraphrases FR/EN | Au moins **2 des 3** échecs textuels du lexical passent en Recall@5 dans la voie sémantique seule ou la fusion texte. Le lexical a un rappel nul sur ces trois questions dans le rejeu. |
+| Images | Les **2 figures attendues** ressortent chacune au rang 1 dans leur cas annoté. Exécuter aussi une épreuve séparée avec des distracteurs visuels, à annoter avant l’essai. Avec seulement deux figures, la baseline ne permet pas une conclusion industrielle. |
+| OCR | Sur un scan synthétique FR/EN ajouté hors baseline, retrouver des chaînes attendues et au moins un code exact avec boîte de page correcte. Tester aussi une page mixte et une page numérique hors OCR. Conserver la méthode d’extraction et la référence de révision. |
+| Négatifs et ambigu | La configuration retenue conserve les **4 statuts attendus** du jeu de référence. Si une autre variante retourne une preuve, consigner le faux positif et son rang. |
+| Reranking et budget | Retenir le reranker s’il améliore le MRR ou le nDCG@5 sans perte de Recall@5, sans régression sur les codes ou les deux images et avec un p95 chaud au plus **2 ×** celui de la fusion multimodale simple lors de la première campagne. Ce seuil est un budget proposé pour la comparaison locale. Sinon examiner les régressions et conserver la configuration plus simple ou mieux classée. |
+
+Les mêmes 13 questions sont conservées. La validation industrielle, le jeu complémentaire et un éventuel réglage des seuils s’appuient sur des données distinctes. Le rapport final publiera chaque variante, les cas résolus ou régressés et les graphiques issus des mesures obtenues.
 
 ## I. Démonstration prévue
 
@@ -355,7 +504,15 @@ uv run --locked --offline --env-file .env python scripts/evaluate_retrieval.py
 uv run --locked --offline --env-file .env python scripts/evaluate_retrieval.py --fixture-vectors
 ```
 
-La première commande mesure le lexical seul. La seconde ajoute des diagnostics d’assemblage des branches avec les vecteurs déterministes. Le script publie le corpus, ses checksums, les effectifs, les métriques et les résultats par question. Ajouter `--chart` régénère le SVG lexical d’après le nouveau passage. Une fois les ressources locales qualifiées, remplacer `--fixture-vectors` par `--models .local/models` pour exécuter les cinq variantes réelles.
+La première commande mesure le lexical seul. La seconde ajoute des diagnostics d’assemblage des branches avec les vecteurs déterministes. Le script publie le corpus, ses checksums, les effectifs, les métriques et les résultats par question. Ajouter `--chart` régénère le SVG lexical d’après le nouveau passage. Avec les ressources locales, `--models .local/models` permet de contrôler les cinq parcours actuellement câblés. La campagne finale dépend de l’ajout de la sixième variante et des mesures de phase.
+
+### I.1 · Travaux restant à faire
+
+1. Faire approuver le manifeste, recevoir les artefacts dans les chemins du dépôt puis vérifier tailles et empreintes.
+2. Exercer séparément chaque modèle local et confirmer 384 dimensions pour E5, 512 pour les deux tours CLIP et un logit mMiniLM par paire. Mesurer les coûts du profil CPU avant de décider d’une variante GPU.
+3. Tester l’OCR moteur avec un scan et une page mixte synthétiques, hors des 13 questions. Le lot OCR peut être qualifié indépendamment, en utilisant le mode d’indexation `--fixture-vectors --tessdata .local/tessdata` sur un PDF synthétique marqué.
+4. Ajouter la fusion dense + lexicale seule au runner, les rappels à trois seuils, les mesures par phase et la mémoire. Éprouver le parcours complet, puis comparer les six variantes et produire les graphiques mesurés.
+5. Préserver les filtres de révision et les citations, enquêter sur les régressions et conserver la meilleure configuration mesurée dans le budget. La validation sur manuels industriels nécessite toujours un corpus autorisé.
 
 ## J. Synthèse technique
 
