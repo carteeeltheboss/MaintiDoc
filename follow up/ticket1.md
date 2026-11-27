@@ -197,7 +197,7 @@ Une requête renvoie des candidats par modalité. Une absence de résultat se di
 | T1.2 · Schéma | Migration SQL rejouable et deux tables vectorielles vérifiées sur la base. | Vérifié |
 | T1.3 · Ingestion | PDF synthétiques extractibles, validation, références et repères stables. | Vérifié |
 | T1.4 · Embeddings | Interfaces et tests déterministes. Approbation préalable pour les téléchargements substantiels. | Interfaces vérifiées. Poids en attente d’accord |
-| T1.5 · Recherche | Insertion et cosine exact par modalité, filtres et dimensions. | À faire |
+| T1.5 · Recherche | Insertion et cosinus exact par modalité, filtres et dimensions. | Vérifié |
 | T1.6 · Cycle de vie | Déduplication, révisions, retrait, rollback et reprise. | À faire |
 | T1.7 · Tests | Suite de tests PostgreSQL et persistance après redémarrage. | À faire |
 | T1.8 · Mesures et revue | Mesures locales, démonstration et revue indépendante de la mise en œuvre. | À faire |
@@ -286,6 +286,12 @@ Un véritable encodeur multimodal projette images et descriptions dans un espace
 | SigLIP 2 base | Alternative image-texte multilingue pour une évaluation ultérieure. | 1,5 Go | Plus lourd avant même le moteur d’inférence. |
 
 E5-small et CLIP ViT-B/32 sont proposés pour un premier essai. Estimation, hors mesures, de 3 à 5 Gio de RAM libre pour les deux en mode CPU et de 4 Gio sur disque avec l’environnement. Le mode CPU n’exige pas de VRAM. Une variante GPU demanderait un budget de plusieurs Gio pour les poids et les intermédiaires. Les interfaces restent utilisables sans installer de moteur d’inférence. Les fixtures sont versionnés, de dimensions 4 et 6. Résultat cumulé **11 passed**. [E5-small et sa configuration](https://huggingface.co/intfloat/multilingual-e5-small) · [Poids E5](https://huggingface.co/intfloat/multilingual-e5-small/blob/main/model.safetensors) · [MiniLM](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/blob/main/model.safetensors) · [Configuration CLIP](https://huggingface.co/sentence-transformers/clip-ViT-B-32/blob/main/0_CLIPModel/config.json) · [Poids CLIP](https://huggingface.co/sentence-transformers/clip-ViT-B-32/blob/main/0_CLIPModel/model.safetensors) · [Poids SigLIP 2](https://huggingface.co/google/siglip2-base-patch16-224/blob/main/model.safetensors)
+
+### T1.5 · Recherche exacte
+
+`src/maintidoc/vectors.py` normalise et paramètre le vecteur côté Python. La recherche matérialise les candidats après filtrage par profil, révision active et, si demandé, source, page, type et caractère synthétique. Elle calcule `1 - (embedding <=> requête)` sur chaque candidat, trie par score décroissant et départage par ID. Les index SQL de métadonnées aident à trouver les candidats. Le calcul vectoriel reste exhaustif, sans HNSW ni IVFFlat.
+
+Pour `q=(1,0)`, le test PostgreSQL a classé `(3,0)` à 1 devant `(1,1)` à environ 0,707. Le même test a vérifié les filtres, l’espace image de dimension 3 et le rejet d’un vecteur texte de mauvaise dimension avant requête et par la contrainte SQL. Résultat cumulé **12 passed**.
 
 ## H. Tests et validation
 
