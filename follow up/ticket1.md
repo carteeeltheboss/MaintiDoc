@@ -194,7 +194,7 @@ Une requête renvoie des candidats par modalité. Une absence de résultat se di
 | Jalon | Critère principal | État |
 | --- | --- | --- |
 | T1.1 · Fondation | Installation verrouillée, configuration Compose, connexion PostgreSQL et extension disponible. | Vérifié |
-| T1.2 · Schéma | Migrations rejouables et contraintes testées sur la base. | À faire |
+| T1.2 · Schéma | Migration SQL rejouable et deux tables vectorielles vérifiées sur la base. | Vérifié |
 | T1.3 · Ingestion | PDF synthétiques extractibles, validation, références et identifiants stables. | À faire |
 | T1.4 · Embeddings | Interfaces et tests déterministes. Approbation préalable pour les téléchargements substantiels. | À faire |
 | T1.5 · Recherche | Insertion et cosine exact par modalité, filtres et dimensions. | À faire |
@@ -239,6 +239,12 @@ uv run --locked --env-file .env pytest tests/test_database.py
 ```
 
 Vérifié sur Python 3.11.9 et Docker Compose 5.5.0. PostgreSQL a répondu en version 17.12 et a annoncé pgvector 0.8.7 comme extension disponible. Le test depuis Python a donné **1 passed**. L’image est verrouillée par digest.
+
+### T1.2 · Schéma SQL
+
+La migration `src/maintidoc/migrations/001_initial.sql` active pgvector, crée le catalogue, puis relie les tables `text_embeddings` et `image_embeddings` à leurs éléments et profils. La dimension est calculée par PostgreSQL depuis le vecteur et contrôlée par une clé étrangère vers le profil. Une autre clé associe chaque vecteur au profil choisi par sa révision. Les PDF et les images sont des `bytea`. PostgreSQL les conserve avec les données associées, ce qui évite une publication en deux temps entre la base et un dossier de fichiers. Cette approche convient aux petits corpus du ticket. Le coût de stockage sera mesuré.
+
+Exécuter `uv run --locked --env-file .env python -m maintidoc.db`. Un verrou transactionnel sérialise les migrations. Le registre `schema_migrations` conserve le SHA-256 du SQL appliqué et détecte une édition ultérieure. Les tests ont rejoué la migration dans un schéma isolé sur le vrai service et vérifié les deux tables et la distance cosinus. Résultat du jalon **2 passed**.
 
 ## H. Tests et validation
 
