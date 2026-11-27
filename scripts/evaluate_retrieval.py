@@ -1,0 +1,159 @@
+"""Evaluate local retrieval against fixed synthetic evidence annotations."""
+
+from argparse import ArgumentParser
+from contextlib import redirect_stdout
+import json
+from math import ceil, log2
+from pathlib import Path
+from statistics import mean, median
+import sys
+from time import perf_counter
+from uuid import uuid4
+
+from psycopg import sql
+
+from benchmark_ticket1 import write_chart
+from maintidoc.db import connect, migrate
+from maintidoc.documents import ingest_pdf
+from maintidoc.embeddings import FixtureImageEmbedder, FixtureTextEmbedder
+from maintidoc.local_models import E5Small, MmarcoReranker, MultilingualClip
+from maintidoc.pdf import extract_source, read_pdf
+from maintidoc.retrieval import retrieve
+
+ROOT = Path(__file__).resolve().parents[1]
+CORPUS = ROOT / "corpus" / "synthetic"
+DOCUMENTS = (
+    ("pompe", "pompe-axi-r1.pdf"), ("pompe", "pompe-axi-r2.pdf"), ("armoire", "armoire-luma-r1.pdf"),
+)
+
+
+def scores(groups, keys, k: int) -> dict:
+    mapping = {key: index for index, group in enumerate(groups) for key in group["keys"]}
+    seen = set()
+    first = None
+    dcg = 0
+    for rank, key in enumerate(keys[:k], 1):
+        group = mapping.get(key)
+        if group is not None and group not in seen:
+            seen.add(group)
+            if first is None:
+                first = rank
+            dcg += (2 ** groups[group]["grade"] - 1) / log2(rank + 1)
+    ideal = sorted((group["grade"] for group in groups), reverse=True)[:k]
+    idcg = sum((2 ** grade - 1) / log2(rank + 1) for rank, grade in enumerate(ideal, 1))
+    return {
+        "recall": len(seen) / len(groups),
+        "rr": 1 / first if first else 0.0,
+        "ndcg": dcg / idcg,
+    }
+
+
+def load_cases() -> list[dict]:
+    cases = [json.loads(line) for line in (CORPUS / "retrieval_eval.jsonl").read_text(encoding="utf-8").splitlines()]
+    active = dict(DOCUMENTS)
+    anchors = {
+        f"{source}:{item.page}:{item.key}"
+        for source, name in active.items()
+        for item in extract_source(read_pdf(CORPUS / name), structured=True).items
+    }
+    if len({case["id"] for case in cases}) != len(cases):
+        raise ValueError("Duplicate evaluation case")
+    for case in cases:
+        keys = [key for group in case["groups"] for key in group["keys"]]
+        if not set(keys) <= anchors or len(set(keys)) != len(keys):
+            raise ValueError(f"Unknown or repeated evidence anchor in {case['id']}")
+    return cases
+
+
+def run(text, image, reranker, variants, cases, k):
+    schema = sql.Identifier(f"retrieval_eval_{uuid4().hex}")
+    results = {}
+    with connect() as conn:
+        conn.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
+        conn.commit()
+        try:
+            conn.execute(sql.SQL("SET search_path TO {}, public").format(schema))
+            conn.commit()
+            migrate(conn)
+            for source, name in DOCUMENTS:
+                ingest_pdf(conn, CORPUS / name, source, text, image, structured=True)
+            for name, mode in variants:
+                records = []
+                for case in cases:
+                    if mode == "visual" and "image" not in case["tags"]:
+                        continue
+                    start = perf_counter()
+                    result = retrieve(
+                        conn, case["query"], text=text, image=image, mode=mode,
+                        source_key=case.get("source"), synthetic=True, evidence_limit=k,
+                        branch_limit=max(10, k), rerank=reranker if name == "hybrid_reranked" else None,
+                    )
+                    duration = (perf_counter() - start) * 1000
+                    if name == "hybrid_reranked" and result.reason == "reranker_unavailable_used_rrf":
+                        raise RuntimeError("Reranker failed during the benchmark")
+                    keys = [f"{item.source_key}:{item.citation.page}:{item.element_key}" for item in result.evidence]
+                    records.append({
+                        "id": case["id"], "language": case["language"], "tags": case["tags"],
+                        "expected": case["expected"], "status": result.status, "keys": keys,
+                        "ms": duration, "scores": scores(case["groups"], keys, k) if case["groups"] else None,
+                    })
+                positives = [record["scores"] for record in records if record["scores"] is not None]
+                negatives = [record for record in records if record["scores"] is None]
+                durations = sorted(record["ms"] for record in records)
+                results[name] = {
+                    "questions": len(records), "positive_questions": len(positives),
+                    "recall_at_k": mean(row["recall"] for row in positives),
+                    "mrr": mean(row["rr"] for row in positives),
+                    "ndcg_at_k": mean(row["ndcg"] for row in positives),
+                    "negative_questions": len(negatives),
+                    "correct_negative_outcomes": sum(row["status"] == row["expected"] for row in negatives),
+                    "latency_p50_ms": median(durations),
+                    "latency_p95_ms": durations[ceil(.95 * len(durations)) - 1],
+                    "records": records,
+                }
+        finally:
+            conn.rollback()
+            conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(schema))
+            conn.commit()
+    return results
+
+
+if __name__ == "__main__":
+    parser = ArgumentParser()
+    profiles = parser.add_mutually_exclusive_group()
+    profiles.add_argument("--models", type=Path)
+    profiles.add_argument("--fixture-vectors", action="store_true")
+    parser.add_argument("--k", type=int, default=5)
+    parser.add_argument("--chart", action="store_true", help="write an SVG for the measured lexical latency")
+    args = parser.parse_args()
+    if not 1 <= args.k <= 100:
+        parser.error("--k must be between 1 and 100")
+    variants = [("lexical", "lexical")]
+    if args.models or args.fixture_vectors:
+        variants.extend((mode, mode) for mode in ("dense", "visual", "hybrid"))
+    if args.models:
+        variants.append(("hybrid_reranked", "hybrid"))
+    with redirect_stdout(sys.stderr):
+        cases = load_cases()
+        if args.models:
+            text = E5Small(args.models / "e5")
+            image = MultilingualClip(args.models / "clip-image", args.models / "clip-text")
+            reranker = MmarcoReranker(args.models / "reranker")
+        else:
+            text, image, reranker = FixtureTextEmbedder(), FixtureImageEmbedder(), None
+        results = run(text, image, reranker, variants, cases, args.k)
+    print(json.dumps({
+        "corpus": "synthetic", "vectors": "local_models" if args.models else "deterministic_fixture",
+        "k": args.k, "profiles": [text.profile.id, image.profile.id],
+        "reranker_revision": reranker.revision if reranker else None,
+        "pdf_checksums": {name: read_pdf(CORPUS / name).checksum for _, name in DOCUMENTS},
+        "results": results,
+    }, indent=2, ensure_ascii=True))
+    if args.chart:
+        lexical = results["lexical"]
+        write_chart(
+            ROOT / "follow up" / "assets" / "ticket2" / "lexical-latency.svg",
+            "Latence réelle de la branche lexicale",
+            f"{lexical['questions']} questions synthétiques · PostgreSQL local · un passage",
+            [("Médiane p50", lexical["latency_p50_ms"]), ("Percentile p95", lexical["latency_p95_ms"])], "ms",
+        )

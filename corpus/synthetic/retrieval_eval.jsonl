@@ -1,0 +1,13 @@
+{"id":"alarm-fr","language":"fr","tags":["code","table"],"query":"Que signifie PX-12 ?","source":"pompe","expected":"ok","groups":[{"grade":3,"keys":["pompe:1:table-1-row-2","pompe:1:table-1","pompe:1:text-7-1"]}]}
+{"id":"alarm-en","language":"en","tags":["code","table"],"query":"What does LM-04 mean?","source":"armoire","expected":"ok","groups":[{"grade":3,"keys":["armoire:1:table-1-row-2","armoire:1:table-1","armoire:1:text-7-1"]}]}
+{"id":"alarm-unicode","language":"fr","tags":["code","table"],"query":"Code PX‑12","source":"pompe","expected":"ok","groups":[{"grade":3,"keys":["pompe:1:table-1-row-2","pompe:1:table-1","pompe:1:text-7-1"]}]}
+{"id":"paraphrase-fr","language":"fr","tags":["paraphrase","table"],"query":"Quelle anomalie indique une baisse du débit de test ?","source":"pompe","expected":"ok","groups":[{"grade":3,"keys":["pompe:1:table-1-row-2","pompe:1:table-1","pompe:1:text-7-1"]}]}
+{"id":"paraphrase-en","language":"en","tags":["paraphrase","table"],"query":"Which test fault indicates reduced flow?","source":"pompe","expected":"ok","groups":[{"grade":3,"keys":["pompe:1:table-1-row-2","pompe:1:table-1","pompe:1:text-7-1"]}]}
+{"id":"native-fr","language":"fr","tags":["text"],"query":"filtre B","source":"pompe","expected":"ok","groups":[{"grade":3,"keys":["pompe:1:text-3-1"]}]}
+{"id":"native-en","language":"en","tags":["text","paraphrase"],"query":"What component is inside the cabinet?","source":"armoire","expected":"ok","groups":[{"grade":3,"keys":["armoire:1:text-3-1"]}]}
+{"id":"image-fr","language":"fr","tags":["image"],"query":"Schéma du filtre de la pompe","expected":"ok","groups":[{"grade":3,"keys":["pompe:1:image-9"]}]}
+{"id":"image-en","language":"en","tags":["image"],"query":"Show the orange lamp cabinet diagram","expected":"ok","groups":[{"grade":3,"keys":["armoire:1:image-9"]}]}
+{"id":"ambiguous","language":"fr","tags":["ambiguous"],"query":"Voyant ?","expected":"needs_clarification","groups":[]}
+{"id":"partial-code","language":"fr","tags":["no-answer","code"],"query":"PX-1","expected":"insufficient_evidence","groups":[]}
+{"id":"retired-code","language":"en","tags":["no-answer","revision"],"query":"What is PX-11?","source":"pompe","expected":"insufficient_evidence","groups":[]}
+{"id":"outside-corpus","language":"en","tags":["no-answer"],"query":"What torque is required for a turbine shaft?","expected":"insufficient_evidence","groups":[]}

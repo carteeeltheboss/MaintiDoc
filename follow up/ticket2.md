@@ -2,7 +2,7 @@
 
 ## A. Identification
 
-**UNDER REVIEW pour la proposition.** Le [ticket 1](ticket1.md) fournit le stockage transactionnel validé sur un corpus synthétique. Ce ticket doit produire un moteur de recherche texte, lexical et visuel, un lot de preuves vérifiables et une évaluation reproductible.
+**BLOCKED pour la qualification finale.** Le plan a été approuvé avec une contrainte stricte hors ligne. La recherche lexicale, l’extraction native des tableaux, la fusion RRF, la sélection de preuves et le banc d’évaluation sont en place. Les vérifications avec de vrais modèles et de vraies données OCR attendent les ressources locales. Le [ticket 1](ticket1.md) reste la référence du stockage transactionnel.
 
 **Prérequis.** Approbation de la stratégie et des dépendances. Pour les essais d’embeddings réels, disposer dans le dépôt des artefacts approuvés et de leurs empreintes. Pour l’OCR, disposer des données linguistiques autorisées. Le corpus industriel reste à fournir.
 
@@ -285,11 +285,29 @@ Les contenus, scores et références nécessaires sont collectés dans le même 
 | T2.6 · Preuves | Définir le contrat, budget et validation des références. | Vérification du document, de la révision, de la page, de l’ID et du type. Test de citation absente et de révision erronée. Une preuve insuffisante produit un motif explicite. |
 | T2.7 · Évaluation | Annoter les questions avant essais, exécuter les cinq configurations et publier leurs mesures. | Jeu synthétique versionné, mêmes filtres, qrels et budgets documentés. Recall@K, MRR, nDCG@K et latences avec scorable counts et cas sans réponse. Résultats industriels en attente. |
 
-Les jalons sont proposés et attendent l’accord. La première tranche est T2.1, avec un test bilingue de chaque espace avant réindexation complète. Le corpus d’évaluation et ses critères doivent être figés avant tout réglage de fusion ou de reranking.
+| Jalon | Résultat de la passe hors ligne |
+| --- | --- |
+| T2.1 | Adaptateurs locaux E5 et CLIP préparés, empreintes et contrôle des dimensions prévus au chargement. Réindexation réelle et test bilingue en attente. |
+| T2.2 | FTS, codes exacts, lecture cohérente et trois branches vérifiés sur PostgreSQL. Branches vectorielles exercées avec les vecteurs déterministes du ticket 1. |
+| T2.3 | Exemple RRF à trois branches testé avec fusion d’une légende liée et conservation de la provenance. |
+| T2.4 | Contrat de scorers, gestion des images et repli vers RRF vérifiables sans poids. Mesures avant/après avec mMARCO en attente. |
+| T2.5 | En-têtes, lignes, cellules et coordonnées testés sur tables natives. Politique OCR et regroupement de mots testés sur des données contrôlées. Exécution Tesseract sur des scans en attente. |
+| T2.6 | Sélection typée et validation de références testées, y compris page et révision incorrectes. |
+| T2.7 | 13 questions annotées, rapport lexical mesuré et parcours diagnostiques avec vecteurs de test. Comparatif avec modèles réels en attente. |
 
 ## G. Fichiers et configuration
 
-Les seuls points d’intégration existants sont ceux listés en B. Les wrappers d’encodeurs, fonctions de retrieval, éventuellement l’index lexical additif, fixtures OCR et runner d’évaluation seront documentés à partir du code effectivement approuvé. Les profils incluront l’empreinte des poids ou de l’export, la variante CPU/GPU, le tokenizer, le prétraitement, les dimensions et la version d’extraction. La migration réelle doit préserver les historiques du ticket 1. Aucun poids n’a été téléchargé pendant cette préparation.
+| Fichier livré | Utilisation |
+| --- | --- |
+| [`retrieval.py`](../src/maintidoc/retrieval.py) | `retrieve` collecte les candidats dans un instantané, puis applique `fuse_rankings` et la sélection. `validate_citation` compare la référence complète au lot. |
+| [`local_models.py`](../src/maintidoc/local_models.py) | `E5Small`, `MultilingualClip` et `MmarcoReranker` chargent uniquement des checkpoints safetensors déjà présents dans la racine de travail. Cache sous `.local/model-runtime/`, chargement local et code distant désactivé. Le profil inclut le hash des fichiers du checkpoint et les versions du runtime. |
+| [`ocr.py`](../src/maintidoc/ocr.py) et [`pdf.py`](../src/maintidoc/pdf.py) | `OcrSettings` prend un dossier `fra.traineddata` / `eng.traineddata` explicite. `extract_source` conserve les cellules natives et versionne les contenus structurés. Les hypothèses de tables alignées issues de l’OCR sont marquées comme estimations. |
+| [CLI Python](../src/maintidoc/__main__.py) | `index-retrieval` prépare les nouvelles preuves et `retrieve` expose les résultats et le mode d’embedding. Les commandes du ticket 1 gardent leur comportement. |
+| [Jeu annoté](../corpus/synthetic/retrieval_eval.jsonl) et [runner](../scripts/evaluate_retrieval.py) | Le runner contrôle les repères des preuves, publie les PDF dans un schéma jetable et rapporte des métriques avec un mode explicite. |
+
+L’implémentation conserve le schéma PostgreSQL. FTS calcule les lexèmes à la demande sur le petit corpus. Dans la fusion courante toutes les branches ont le même poids. Pour un code numérique reconnu, une preuve exacte est privilégiée dans le lot final, avec priorité aux lignes structurées. Un code absent déclenche un motif d’insuffisance dans les parcours avec branche lexicale. En cas de demande courte et générique sur un voyant ou une alarme, des hits lexicaux issus de plusieurs sources peuvent déclencher une clarification. La calibration sur des requêtes de maintenance plus variées reste à faire.
+
+La voie locale préparée cible **PyTorch CPU et safetensors**. La voie ONNX INT8 étudiée en C reste à implémenter si l’on retient des artefacts quantifiés. Pour qualifier FP32 ultérieurement, les ressources doivent être fournies localement. Sous `.local/models/`, prévoir `e5/`, `clip-image/` avec le contenu de `0_CLIPModel/`, `clip-text/` avec les modules Sentence Transformers y compris la projection, et `reranker/`. Fournir les configurations et tokenizers associés et garder seulement les poids safetensors. Les paquets compatibles doivent être disponibles localement avant leur installation dans l’environnement du dépôt. Fournir les données OCR dans `.local/tessdata/` si la qualification OCR est demandée.
 
 ## H. Évaluation et validation
 
@@ -319,11 +337,25 @@ Comparer dense seul, lexical seul, visuel seul sur le sous-ensemble concerné, h
 - **Latences** relever p50/p95 avec suffisamment de répétitions, à chaud et chargement des modèles séparé. Consigner CPU/GPU, batch, longueurs, versions et filtres. Décrire l’incertitude des petits échantillons.
 - **Sans preuve ou ambigu** rapporter le taux d’abstention ou de clarification attendue, les faux positifs et l’effectif. Exclure des moyennes qui exigent une référence positive. Dédupliquer par groupe de preuve avant les métriques.
 
-Tests prévus. Dimensions et profils réels, cohérence multi-branche, variations FR/EN, égalité de code, contrôle OCR, rangs fusionnés, image sans légende, provenance et citations invalides, et régression de la suite PostgreSQL du ticket 1. Les graphiques de benchmark seront générés après essais. Les latences du ticket 1 mesurent le stockage et ne servent que de référence d’infrastructure.
+**Résultat mesuré hors ligne.** Avec `K=5`, la branche lexicale a retrouvé le groupe attendu sur **4 des 9** questions positives. Recall@5, MRR et nDCG@5 valent chacun **0,444**. Les quatre cas négatifs ou ambigus ont donné le statut attendu. Les trois questions de code ont la bonne première preuve. Les reformulations sans recouvrement lexical et les deux demandes de figure illustrent les limites de ce parcours. Les doublons d’un même groupe sont comptés une seule fois dans les gains, en conservant le rang réellement occupé.
+
+![Latence mesurée de la recherche lexicale](assets/ticket2/lexical-latency.svg)
+
+Un passage sur 13 questions donne **2,36 ms p50** et **4,99 ms p95**. Cela mesure l’appel SQL et la sélection des preuves lexicales sur ce petit corpus, sans encodage. Le nombre d’observations est insuffisant pour établir un p95 de production. Le mode de diagnostic a aussi rejoué dense, visuel et hybride avec le fixture SHA-256. Les scores de ce mode ne disent rien sur la qualité sémantique. Le comparatif réel à cinq variantes, l’annotation d’un jeu séparé de réglage et les graphiques associés restent en attente.
+
+La suite d’intégration, avec redémarrage PostgreSQL activé, a produit **27 tests réussis**. Un rejeu CLI séparé a vérifié l’import structuré, la ligne exacte de l’alarme et la sortie hybride étiquetée fixture. La validation Tesseract sur pixels réels, l’inférence des adaptateurs et la comparaison multilingue restent à exécuter.
 
 ## I. Démonstration prévue
 
-Rejouer une alarme exacte, sa paraphrase anglaise, une demande de figure, puis une question sans preuve. Montrer les listes brutes, le score RRF, l’ordre après reranking, la page et l’identité des preuves retenues. Exécuter ensuite le runner sur les cinq variantes et publier annotations, paramètres, métriques et traces. Les commandes exécutables et sorties seront ajoutées lorsque l’implémentation approuvée sera disponible.
+Depuis la racine, avec le Compose et l’environnement local du ticket 1 déjà disponibles.
+
+```powershell
+$env:UV_CACHE_DIR = Join-Path (Get-Location) '.uv-cache'
+uv run --locked --offline --env-file .env python scripts/evaluate_retrieval.py
+uv run --locked --offline --env-file .env python scripts/evaluate_retrieval.py --fixture-vectors
+```
+
+La première commande mesure le lexical seul. La seconde ajoute des diagnostics d’assemblage des branches avec les vecteurs déterministes. Le script publie le corpus, ses checksums, les effectifs, les métriques et les résultats par question. Ajouter `--chart` régénère le SVG lexical d’après le nouveau passage. Une fois les ressources locales qualifiées, remplacer `--fixture-vectors` par `--models .local/models` pour exécuter les cinq variantes réelles.
 
 ## J. Synthèse technique
 

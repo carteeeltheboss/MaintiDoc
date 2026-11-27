@@ -70,7 +70,7 @@ L’ingestion prépare les preuves et leur provenance. Le workflow traite ensuit
 | Ticket | Statut | Dépendance et résultat attendu |
 | --- | --- | --- |
 | [1 · Industrialiser le stockage vectoriel](ticket1.md) | VALIDATED | Périmètre stockage. 22 tests réussis lors de la revue, dont le redémarrage. Validation sémantique et corpus réel en attente. |
-| [2 · Améliorer la recherche multimodale](ticket2.md) | UNDER REVIEW | Proposition, modèles et critères préparés. Mise en œuvre et téléchargements en attente d’approbation. |
+| [2 · Améliorer la recherche multimodale](ticket2.md) | BLOCKED | Recherche lexicale et composants hors ligne testés. La validation avec de vrais embeddings, le reranking multilingue et l’OCR réel attendent des ressources locales. |
 | [3 · Ajouter l’orchestration agentique](ticket3.md) | PLANNED | Après validation du ticket 2, rendre le choix de recherche et les relances explicites et bornés. |
 | [4 · Connecter MCP](ticket4.md) | PLANNED | Après validation du ticket 3, consulter les données métier et créer des tickets après approbation. |
 
