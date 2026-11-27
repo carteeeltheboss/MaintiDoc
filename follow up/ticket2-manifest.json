@@ -603,5 +603,33 @@
       "sha256": "bf272323e553dfb2e87d9bfd225ca7b0f467b919d7bbd355436d3fd37cb0acd4",
       "destination": ".local/wheels/urllib3-2.6.3-py3-none-any.whl"
     }
+  ],
+  "unresolved_followup": [
+    {
+      "purpose": "optional document graph engine",
+      "distribution": "langgraph",
+      "candidate_version": "1.0.5",
+      "metadata_url": "https://pypi.org/project/langgraph/1.0.5/",
+      "destination": ".local/wheels/",
+      "status": "candidate-not-resolved-offline",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "purpose": "official MCP stdio SDK and FastMCP",
+      "distribution": "mcp",
+      "candidate_version": "1.20.0",
+      "metadata_url": "https://pypi.org/project/mcp/1.20.0/",
+      "destination": ".local/wheels/",
+      "status": "candidate-not-resolved-offline",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "purpose": "real LanguageProvider backend",
+      "status": "backend-not-selected",
+      "bytes": null,
+      "sha256": null
+    }
   ]
 }

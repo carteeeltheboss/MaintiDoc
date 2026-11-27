@@ -123,6 +123,23 @@ def test_modification_and_expiry_invalidate_old_approvals(operator):
     assert execute(conn, refreshed)["ticket"]["payload"]["priority"] == "high"
 
 
+def test_reverting_payload_or_changing_its_target_does_not_reuse_approval(operator):
+    conn, _ = operator
+    original = decide(conn, prepare_ticket(conn, PAYLOAD), "approve")
+    changed = decide(conn, original, "modify", replacement=replace(PAYLOAD, priority="high"))
+    reverted = decide(conn, changed, "modify", replacement=PAYLOAD)
+    assert reverted["payload_hash"] == original["payload_hash"] and reverted["revision"] == 3
+    with pytest.raises(ApprovalRequired):
+        execute(conn, original)
+    approved = decide(conn, reverted, "approve")
+    conn.execute("UPDATE maintenance_drafts SET equipment_id = %s WHERE id = %s",
+                 ("ARMOIRE-LUMA", approved["id"]))
+    conn.commit()
+    with pytest.raises(ApprovalRequired):
+        execute(conn, approved)
+    assert get_open_tickets(conn, "ARMOIRE-LUMA")["tickets"] == []
+
+
 def test_open_duplicate_payload_or_idempotency_key_cannot_create_new_ticket(operator):
     conn, _ = operator
     first = decide(conn, prepare_ticket(conn, PAYLOAD), "approve")

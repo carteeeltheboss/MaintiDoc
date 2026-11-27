@@ -72,6 +72,21 @@ stateDiagram-v2
 
 Le compteur de relances vaut de zéro à trois. Pour trois relances, le nombre de passages dans la recherche vaut au plus quatre. Avec quatre sous-questions au plus, cela donne au plus 16 appels au retrieval. Une seconde barrière limite les transitions à `12 + 3 × max_retries`.
 
+```mermaid
+flowchart TB
+    A{"Entrée et fournisseur valides ?"} -->|Oui| I{"Intention documentaire ?"}
+    A -->|Non| F["Fin explicite"]
+    I -->|Non| C["Clarifier"]
+    I -->|Oui| V{"Preuves suffisantes ?"}
+    V -->|Oui| P["Rédiger et vérifier"]
+    V -->|Ambiguës ou contradictoires| C
+    V -->|Insuffisantes| B{"Relance et nouvelle formulation ?"}
+    B -->|Oui| R["Rechercher à nouveau"]
+    B -->|Non| F
+```
+
+Le routage n’accepte que des valeurs validées. Les branches non autorisées se terminent sans appel de génération.
+
 ### État partagé
 
 | Champs | Responsable et durée |
@@ -116,7 +131,7 @@ Le lot retient au moins un candidat par sous-question avant de remplir le budget
 | T3.1 · Paquets | LangGraph, LangChain, Streamlit absents. Aucune installation requise pour le workflow Python. |
 | T3.2–T3.4 · État, étapes, transitions | Livrés dans `workflow.py`. Les états illisibles, citations incohérentes et erreurs de données ont des issues terminales. |
 | T3.5 · Fournisseur | `LanguageProvider` injectable et `FixtureLanguageProvider` pour les démonstrations. `workflow` sans fournisseur termine avec `provider_unavailable`. |
-| T3.6 · Vérifications | **6 tests réussis**. PostgreSQL réel pour réponse directe, décomposition, ambiguïté, contradiction, relance et rejet d’une citation. Injection d’une erreur de connexion et absence de LangGraph testées. |
+| T3.6 · Vérifications | **7 tests réussis**. PostgreSQL réel pour réponse directe, décomposition, ambiguïté, contradiction, relance et rejet d’une citation. Le contrôle final refuse deux révisions d’un même document lorsqu’une publication a lieu entre deux recherches. Injection d’une erreur de connexion et absence de LangGraph testées. |
 | T3.7 · Documentation | État, architecture, transitions et [traces](assets/ticket3/traces.md) documentés. |
 
 Depuis la racine avec PostgreSQL disponible, rejouer `uv run --no-sync --offline --env-file .env pytest -q tests/test_workflow.py`. Après indexation des PDF synthétiques, le CLI `python -m maintidoc workflow 'PX-12' --fixture-ai` produit une trace et des références. Le drapeau `--langgraph` exige le paquet. Le test réel du graph adapter et un fournisseur de langue configuré sont les blocages externes. La vérification sémantique des affirmations reste à qualifier.

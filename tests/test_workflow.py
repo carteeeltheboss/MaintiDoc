@@ -66,6 +66,22 @@ def test_contradictory_evidence_stops_without_generation(postgres_retrieval):
     assert "generate" not in state.trace
 
 
+@pytest.mark.integration
+def test_two_subqueries_cannot_mix_revisions(database):
+    conn, _ = database
+    providers = ProviderConfig("fixture").load()
+    ingest_pdf(conn, CORPUS / "pompe-axi-r1.pdf", "pompe", providers.text, providers.image, structured=True)
+
+    def update_between_reads(query, strategy):
+        result = retrieve(conn, query, mode=strategy, synthetic=True)
+        if query == "PX-11":
+            ingest_pdf(conn, CORPUS / "pompe-axi-r2.pdf", "pompe", providers.text, providers.image, structured=True)
+        return result
+
+    state = Workflow(update_between_reads, FixtureLanguageProvider()).run("PX-11; PX-12")
+    assert state.status == "needs_clarification" and state.error == "mixed_revisions"
+
+
 def test_missing_provider_and_database_failure():
     def broken(query, strategy):
         raise OperationalError("injected postgres outage")

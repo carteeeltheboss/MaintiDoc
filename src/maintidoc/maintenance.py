@@ -124,14 +124,25 @@ def prepare_ticket(conn, payload: TicketPayload) -> dict:
 
 
 def get_draft(conn, draft_id: UUID) -> dict:
-    draft = _draft(conn, draft_id)
-    approval = conn.execute("""
-        SELECT id, actor, revision, payload_hash, approved_at, expires_at, expires_at > now() AS valid
-        FROM maintenance_approvals WHERE id = %s
-    """, (draft["approval_id"],)).fetchone() if draft["approval_id"] else None
-    ticket = conn.execute("""
-        SELECT id, status FROM maintenance_tickets WHERE draft_id = %s
-    """, (draft_id,)).fetchone() if draft["status"] == "created" else None
+    if not isinstance(draft_id, UUID):
+        raise MaintenanceError("Invalid draft identifier")
+    draft = conn.execute("""
+        SELECT d.*, a.actor AS decision_actor, a.approved_at AS decision_approved_at,
+               a.expires_at AS decision_expires_at, a.expires_at > clock_timestamp() AS decision_valid,
+               t.id AS ticket_id, t.status AS ticket_status
+        FROM maintenance_drafts d
+        LEFT JOIN maintenance_approvals a ON a.id = d.approval_id
+        LEFT JOIN maintenance_tickets t ON t.draft_id = d.id
+        WHERE d.id = %s
+    """, (draft_id,)).fetchone()
+    if draft is None:
+        raise MaintenanceError("Unknown draft")
+    decision = {name: draft.pop(f"decision_{name}") for name in ("actor", "approved_at", "expires_at", "valid")}
+    approval = {
+        "id": draft["approval_id"], "revision": draft["revision"], "payload_hash": draft["payload_hash"], **decision,
+    } if draft["approval_id"] else None
+    ticket_id, ticket_status = draft.pop("ticket_id"), draft.pop("ticket_status")
+    ticket = {"id": ticket_id, "status": ticket_status} if ticket_id else None
     return {"synthetic": True, "draft": draft, "approval": approval, "ticket": ticket}
 
 
@@ -170,6 +181,14 @@ def _authenticate(conn, actor, credential):
         raise ApprovalRequired("Operator authentication required")
 
 
+def _matches_payload(draft, expected_hash: str) -> bool:
+    return (
+        draft["payload_hash"] == expected_hash
+        and fingerprint(draft["payload"]) == expected_hash
+        and draft["equipment_id"] == draft["payload"].get("equipment_id")
+    )
+
+
 def review_ticket(
     conn, draft_id: UUID, revision: int, expected_hash: str, *,
     actor: str, credential: str, decision: str, replacement: TicketPayload | None = None,
@@ -194,7 +213,7 @@ def review_ticket(
             _audit(conn, updated, "modified", actor)
             return updated
         if decision == "approve":
-            if fingerprint(draft["payload"]) != expected_hash:
+            if not _matches_payload(draft, expected_hash):
                 raise ApprovalRequired("Stored payload no longer matches its fingerprint")
             approval_id = uuid4()
             conn.execute("""
@@ -216,8 +235,7 @@ def create_ticket(conn, draft_id: UUID, approval_id: UUID, expected_hash: str, i
         raise MaintenanceError("Invalid idempotency key")
     with conn.transaction():
         draft = _draft(conn, draft_id, lock=True)
-        if (draft["approval_id"] != approval_id or draft["payload_hash"] != expected_hash
-                or fingerprint(draft["payload"]) != expected_hash):
+        if draft["approval_id"] != approval_id or not _matches_payload(draft, expected_hash):
             raise ApprovalRequired("Approval does not match the current draft and payload")
         if draft["status"] == "created":
             previous = conn.execute("SELECT * FROM maintenance_tickets WHERE draft_id = %s", (draft_id,)).fetchone()

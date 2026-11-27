@@ -35,6 +35,8 @@ class ProviderConfig:
 
     def load(self, *, text: bool = True, image: bool = True, rerank: bool = False) -> Providers:
         if self.kind == "lexical":
+            if rerank:
+                raise ValueError("Lexical-only configuration does not supply a reranker")
             return Providers()
         if self.kind == "fixture":
             return Providers(

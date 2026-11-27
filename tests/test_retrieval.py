@@ -48,6 +48,8 @@ def test_hybrid_lexical_alarms_and_citations(database):
 
 def test_provider_selection_never_substitutes_fixture(tmp_path):
     assert ProviderConfig("lexical").load().text is None
+    with pytest.raises(ValueError, match="does not supply a reranker"):
+        ProviderConfig("lexical").load(rerank=True)
     assert ProviderConfig("fixture").load(rerank=True).reranker.revision.startswith("fixture")
     with pytest.raises(ValueError, match="Local checkpoint missing"):
         ProviderConfig("local", tmp_path).load()

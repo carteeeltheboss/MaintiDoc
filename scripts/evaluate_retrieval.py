@@ -66,7 +66,7 @@ def load_cases() -> list[dict]:
     return cases
 
 
-def run(text, image, reranker, variants, cases, k):
+def run(text, image, reranker, variants, cases, k, warmups=0, repetitions=1):
     schema = sql.Identifier(f"retrieval_eval_{uuid4().hex}")
     results = {}
     with connect() as conn:
@@ -83,26 +83,36 @@ def run(text, image, reranker, variants, cases, k):
                 for case in cases:
                     if mode == "visual" and "image" not in case["tags"]:
                         continue
-                    start = perf_counter()
-                    result = retrieve(
-                        conn, case["query"], text=text, image=image, mode=mode,
-                        source_key=case.get("source"), synthetic=True, evidence_limit=max(k, 5),
-                        branch_limit=max(10, k), rerank=reranker if name == "hybrid_reranked" else None,
-                    )
-                    duration = (perf_counter() - start) * 1000
-                    if name == "hybrid_reranked" and result.reason == "reranker_unavailable_used_rrf":
-                        raise RuntimeError("Reranker failed during the benchmark")
-                    keys = [f"{item.source_key}:{item.citation.page}:{item.element_key}" for item in result.evidence]
+                    samples, phases = [], []
+                    first = None
+                    for repeat in range(warmups + repetitions):
+                        start = perf_counter()
+                        result = retrieve(
+                            conn, case["query"], text=text, image=image, mode=mode,
+                            source_key=case.get("source"), synthetic=True, evidence_limit=max(k, 5),
+                            branch_limit=max(10, k), rerank=reranker if name == "hybrid_reranked" else None,
+                        )
+                        duration = (perf_counter() - start) * 1000
+                        if name == "hybrid_reranked" and result.reason == "reranker_unavailable_used_rrf":
+                            raise RuntimeError("Reranker failed during the benchmark")
+                        if repeat >= warmups:
+                            samples.append(duration)
+                            phases.append(result.phase_ms)
+                            if first is None:
+                                first = result
+                    keys = [f"{item.source_key}:{item.citation.page}:{item.element_key}" for item in first.evidence]
                     records.append({
                         "id": case["id"], "language": case["language"], "tags": case["tags"],
-                        "expected": case["expected"], "status": result.status, "keys": keys,
-                        "ms": duration, "phase_ms": result.phase_ms,
+                        "expected": case["expected"], "status": first.status, "keys": keys,
+                        "ms": median(samples), "latency_samples_ms": samples,
+                        "phase_ms": first.phase_ms, "phase_samples_ms": phases,
                         "scores": scores(case["groups"], keys, k) if case["groups"] else None,
                     })
                 positives = [record["scores"] for record in records if record["scores"] is not None]
                 negatives = [record for record in records if record["scores"] is None]
-                durations = sorted(record["ms"] for record in records)
-                phases = {name for record in records for name in record["phase_ms"]}
+                durations = sorted(value for record in records for value in record["latency_samples_ms"])
+                phase_samples = [sample for record in records for sample in record["phase_samples_ms"]]
+                phases = {name for sample in phase_samples for name in sample}
                 results[name] = {
                     "questions": len(records), "positive_questions": len(positives),
                     "recall_at_k": mean(row["recall"] for row in positives),
@@ -120,8 +130,9 @@ def run(text, image, reranker, variants, cases, k):
                     "correct_negative_outcomes": sum(row["status"] == row["expected"] for row in negatives),
                     "latency_p50_ms": median(durations),
                     "latency_p95_ms": durations[ceil(.95 * len(durations)) - 1],
+                    "latency_samples": len(durations),
                     "phase_median_ms": {
-                        phase: median(row["phase_ms"][phase] for row in records if phase in row["phase_ms"])
+                        phase: median(sample[phase] for sample in phase_samples if phase in sample)
                         for phase in sorted(phases)
                     },
                     "records": records,
@@ -139,10 +150,14 @@ if __name__ == "__main__":
     profiles.add_argument("--models", type=Path)
     profiles.add_argument("--fixture-vectors", action="store_true")
     parser.add_argument("--k", type=int, default=5)
+    parser.add_argument("--warmups", type=int, default=0)
+    parser.add_argument("--repetitions", type=int, default=1)
     parser.add_argument("--chart", action="store_true", help="write an SVG for the measured lexical latency")
     args = parser.parse_args()
     if not 1 <= args.k <= 100:
         parser.error("--k must be between 1 and 100")
+    if not 0 <= args.warmups <= 10 or not 1 <= args.repetitions <= 30:
+        parser.error("Use 0 to 10 warmups and 1 to 30 repetitions")
     variants = [("lexical", "lexical")]
     if args.models or args.fixture_vectors:
         variants.extend((mode, mode) for mode in ("dense", "visual", "hybrid_text", "hybrid"))
@@ -153,11 +168,12 @@ if __name__ == "__main__":
             rerank=bool(args.models or args.fixture_vectors),
         )
         text, image, reranker = providers.text, providers.image, providers.reranker
-        results = run(text, image, reranker, variants, cases, args.k)
+        results = run(text, image, reranker, variants, cases, args.k, args.warmups, args.repetitions)
     print(json.dumps({
         "corpus": "synthetic", "vectors": "local_models" if args.models else "deterministic_fixture",
         "evaluation_mode": "semantic" if args.models else "fixture_diagnostic" if args.fixture_vectors else "lexical",
         "k": args.k, "profiles": [text.profile.id, image.profile.id],
+        "warmups_per_question": args.warmups, "repetitions_per_question": args.repetitions,
         "reranker_revision": reranker.revision if reranker else None,
         "pdf_checksums": {name: read_pdf(CORPUS / name).checksum for _, name in DOCUMENTS},
         "results": results,
@@ -167,6 +183,6 @@ if __name__ == "__main__":
         write_chart(
             ROOT / "follow up" / "assets" / "ticket2" / "lexical-latency.svg",
             "Latence réelle de la branche lexicale",
-            f"{lexical['questions']} questions synthétiques · PostgreSQL local · un passage",
+            f"{lexical['questions']} questions synthétiques · PostgreSQL local · {args.repetitions} passage(s)",
             [("Médiane p50", lexical["latency_p50_ms"]), ("Percentile p95", lexical["latency_p95_ms"])], "ms",
         )

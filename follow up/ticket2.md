@@ -511,7 +511,7 @@ La première commande mesure le lexical seul. La seconde exerce les six variante
 1. Faire approuver le manifeste, recevoir les artefacts dans les chemins du dépôt puis vérifier tailles et empreintes.
 2. Exercer séparément chaque modèle local et confirmer 384 dimensions pour E5, 512 pour les deux tours CLIP et un logit mMiniLM par paire. Mesurer les coûts du profil CPU avant de décider d’une variante GPU.
 3. Tester l’OCR moteur avec un scan et une page mixte synthétiques, hors des 13 questions. Le lot OCR peut être qualifié indépendamment, en utilisant le mode d’indexation `--fixture-vectors --tessdata .local/tessdata` sur un PDF synthétique marqué.
-4. Exécuter la campagne instrumentée avec les modèles. Mesurer aussi les pics de mémoire et les répétitions de la campagne finale. Comparer les six variantes et produire les graphiques mesurés.
+4. Exécuter la campagne instrumentée avec les modèles, `--warmups 2 --repetitions 10`. Relever aussi les pics de mémoire. Comparer les six variantes et produire les graphiques mesurés.
 5. Préserver les filtres de révision et les citations, enquêter sur les régressions et conserver la meilleure configuration mesurée dans le budget. La validation sur manuels industriels nécessite toujours un corpus autorisé.
 
 ### I.2 · Passe hors ligne des quatre tickets

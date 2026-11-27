@@ -129,6 +129,20 @@ sequenceDiagram
 
 Le verrou de ligne sérialise deux écritures sur le même brouillon. Les index uniques couvrent aussi deux brouillons concurrents. En cas de rupture avant commit, le ticket et son audit sont annulés ensemble. Le brouillon approuvé reste disponible pour une nouvelle tentative valide.
 
+```mermaid
+flowchart LR
+    C["Création"] --> L["Verrouiller le brouillon"]
+    L --> Q{"Déjà créé avec la même clé ?"}
+    Q -->|Oui| R["Renvoyer le même ticket"]
+    Q -->|Non| V{"Approbation courante et valide ?"}
+    V -->|Non| N["Refuser"]
+    V -->|Oui| I{"Insertion unique possible ?"}
+    I -->|Non| D["Conflit et rollback"]
+    I -->|Oui| T["Commit ticket et audit"]
+```
+
+Le retour d’un ticket existant exige la même clé. Une nouvelle charge sur une clé consommée ou la même charge ouverte depuis un autre brouillon produit un conflit explicite.
+
 ## Jalons et vérifications
 
 | Jalon | Résultat hors ligne |
@@ -138,7 +152,7 @@ Le verrou de ligne sérialise deux écritures sur le même brouillon. Les index 
 | T4.3 · MCP | Serveur et client optionnels préparés. SDK absent. Contrats des outils et erreur d’indisponibilité testés. |
 | T4.4 · Workflow | Routages explicites et routeur de démonstration. Recherche documentaire et lecture métier avec preuves de sources distinctes. |
 | T4.5 · Décision humaine | Approbation, rejet, annulation et modification implémentés dans le canal opérateur. Reprise, expiration et rejeu validés côté service. |
-| T4.6 · Tests | **11 tests réussis** sur le parcours métier, dont concurrence, coupure PostgreSQL, reprise dans un autre processus et refus du CLI d’approbation sans terminal. Le chemin authentifié est exercé avec un opérateur de test. |
+| T4.6 · Tests | **12 tests réussis** sur le parcours métier, dont concurrence, coupure PostgreSQL, reprise dans un autre processus et refus du CLI d’approbation sans terminal. Le chemin authentifié est exercé avec un opérateur de test. Le contrôle final refuse une approbation après retour à l’ancienne charge ou divergence entre l’équipement approuvé et l’équipement d’exécution. |
 | T4.7 · Documentation | Architecture, ER, séquences, [invalidation](assets/ticket4/approval.md) et [démonstration](README.md#démonstration-hors-ligne) documentés. |
 
 Rejouer depuis la racine avec `uv run --no-sync --offline --env-file .env pytest -q tests/test_maintenance.py`. L’essai final avec le SDK doit observer `tools/list`, les sorties structurées de lecture et le refus d’une mutation sans approbation valide par stdio. La venv et le cache du dépôt contiennent actuellement les dépendances de base, dont Psycopg. Le backend métier reste une démonstration locale. Un déploiement multi-opérateurs demanderait une politique d’authentification, de rotation et d’autorisations distincte.
