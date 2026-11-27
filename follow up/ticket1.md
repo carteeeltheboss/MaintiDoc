@@ -4,416 +4,222 @@
 
 | Champ | Contenu |
 | --- | --- |
-| Statut | **UNDER REVIEW** pour la proposition d’architecture. |
-| Prérequis | Approbation de la base SAN à intégrer et de la proposition. Vérification du couple serveur Qdrant/client Python, de Docker et des modèles locaux sur Windows. |
-| Dépendances | Premier ticket. Il fournit les identifiants, les références et le stockage consommés par le ticket 2. |
-| Objectif | Conserver et rechercher des vecteurs de texte et d’image au-delà de la durée de vie de Streamlit. Gérer les documents individuellement. |
-| Livrables attendus | Deux collections logiques, registre persistant de provenance, opérations d’ingestion, de mise à jour et de suppression, configuration reproductible, intégration Streamlit et tests. |
-| Definition of done | Ingestion, lecture, mise à jour et suppression démontrées. Données interrogeables après redémarrage de l’application et du serveur. Aucun recalcul global pour un changement local. Dédoublonnage, validation des dimensions et suivi des modèles vérifiés. Les branches texte et image conservent les preuves de référence. |
+| Statut | **UNDER REVIEW** pour le plan révisé. |
+| Objectif | Établir le premier stockage vectoriel de MaintiDoc, avec une branche texte et une branche image, des références traçables et un cycle de vie durable. |
+| Prérequis | Approbation du plan et du scénario de démarrage. Pour valider sur des documents réels, fournir un corpus autorisé et ses références attendues. Si une interface, un notebook ou des index doivent être préservés, fournir leurs fichiers dans ce dépôt. |
+| Dépendances | Premier ticket. Les identifiants, preuves et requêtes vectorielles servent au ticket 2. |
+| Livrables attendus | Installation reproductible, schéma versionné, contrat d’ingestion et de recherche, opérations par document et tests des deux modalités. |
+| Definition of done | Ingestion, recherche exacte, mise à jour et suppression démontrées. Persistance après redémarrage. Dédoublonnage et dimensions testés. Traitement ciblé par document et preuve de fonctionnement des deux branches. |
 
 ## B. Définition du problème
 
-### Inventaire et périmètre
+`git ls-tree -r 1578dfe --name-only` recense `LICENSE` et `README.md`. Le reste des fichiers suivis au début de la correction est constitué des deux notes du commit `accb61d`. Le dépôt ne contient ni application, ni PDF, ni pipeline, ni modèle, ni index, ni test. Les dimensions, métriques, paramètres de runtime et algorithmes effectivement utilisés sont donc indéterminés. Une trace de bout en bout et des tests de compatibilité avec un prototype nécessiteraient des fichiers vérifiables dans le dépôt.
 
-Le checkout Git initial ne contient que `README.md` et `LICENSE`. `git ls-files`, `git branch -a`, `git log --all` et `git ls-remote --heads --tags origin` convergent vers `1578dfe`, sans autre branche distante ni tag observé. Les sources ci-dessous appartiennent à la copie locale **candidate** `../tpIAGEN/MaintiDoc_SAN/MaintiDoc_SAN/`. Le code du notebook a aussi été comparé à la copie du laboratoire qui conserve des résultats. Voir le [périmètre de l’enquête](README.md#point-de-départ-vérifié).
+Le ticket devient la construction d’une base initiale mesurable. Si une implémentation est fournie dans le dépôt avant le démarrage, la première étape consistera à relever son comportement et à définir sa migration. Un fixture synthétique explicitement étiqueté peut vérifier le contrat de stockage après approbation. Il ne permet pas d’évaluer la pertinence des modèles sur un corpus de maintenance.
 
-| Pièce | Contenu inspecté |
-| --- | --- |
-| `app.py` | Application Python Streamlit. Extraction, indexation, recherche, prompt, appel Ollama et affichage dans le même fichier. |
-| `MaintiDoc_SAN_Qwen3_8_JSON_c.ipynb` | Notebook Jupyter de 37 cellules. Extraction, export, recherche multimodale et génération structurée. Les numéros de cellules ci-dessous commencent à 1 et incluent les cellules Markdown. |
-| `Manuel_Maintenance_SAN_Projet_Integrateur.pdf` | Manuel pédagogique du SAN-LAB 2000 fictif. `pdfinfo` a confirmé neuf pages et 4 941 688 octets. |
-| Autres ressources | Un énoncé pédagogique en PDF et quatre PNG de contexte, dont la feuille de route et des schémas d’architecture. |
-| Dépendances et tests | Le dossier SAN ne fournit ni manifeste, ni lockfile, ni dossier de tests. Le notebook propose des installations via `uv` et contient des assertions d’extraction, des contrôles de provenance et des scénarios suggérés. |
-
-Empreintes SHA-256 de la copie candidate, pour comparer une future intégration à cette référence.
-
-| Fichier | SHA-256 |
-| --- | --- |
-| `app.py` | `a25c84d72e9aecb3e1408489fab5692c9e9e6970a191460ae7e845b6da876795` |
-| Notebook issu de l’archive | `cb11529c7aa09001bf2cdbbd0891f9fc0329dcb4da925f4f5c0dba2e0244bdc7` |
-| Manuel SAN | `caec09fa5cadf68924ac1c75194498aaa9329d8c5e5cf1071939b3b50002b3f9` |
-
-### Ingestion, découpage et recherche
-
-| Sujet | Streamlit | Notebook |
-| --- | --- | --- |
-| Texte et tableaux | `parse_pdf` extrait le texte trié par page et détecte les tableaux via `find_tables()`. Un tableau conserve ses lignes et une représentation où les cellules sont séparées par une barre verticale. | Les cellules 7 et 9 exportent texte par page, tableaux CSV/Markdown/JSON, coordonnées `bbox` des tableaux et identifiant de manuel `SAN-MAN-001`. |
-| Images | `get_images(full=True)`, dédoublonnage des `xref` par page, seuil 120 × 85 px, conversion RGB/PNG. | La cellule 11 exporte les images incorporées, leur `xref`, leurs rectangles et leur SHA-256. Les figures des pages 2 à 6 seules alimentent CLIP. |
-| Découpage | Un `Document` par page textuelle et par tableau, puis découpage implicite par LlamaIndex. La version 0.14.25 observée utilise `SentenceSplitter` par défaut avec 1 024 tokens et un chevauchement de 20. Les métadonnées occupent une partie du budget. | Même mécanisme implicite, avec le texte des tableaux en Markdown. |
-| Texte | `BAAI/bge-m3` sur CPU, vecteurs denses de 1 024 dimensions attendues. La version locale de `HuggingFaceEmbedding` normalise par défaut. Le `SimpleVectorStore` par défaut calcule le top-k par similarité cosinus exacte dans le code lu. | Même modèle. La cellule 17 écrit le `StorageContext` dans `maintidoc_san_extraction/indices/llamaindex_text/`. |
-| Visuel | `sentence-transformers/clip-ViT-B-32` sur CPU. Vecteurs normalisés et convertis en `float32`. Le produit scalaire et le tri NumPy donnent la recherche cosinus exacte. | Cellules 19 et 21. Une sortie historique montre une matrice `(5, 512)`. Export `clip_schemas.npz` et `clip_metadata.json` dans `maintidoc_san_extraction/indices/`. |
-| Persistance | `st.cache_resource` pour l’index et les modèles, `st.cache_data` pour l’extraction et la matrice visuelle, `st.session_state['search']` pour les preuves du parcours. Le dossier `data/` est créé au lancement sans servir d’index durable. | Exports locaux dans `maintidoc_san_extraction/`. Le parcours fourni construit les index avant de chercher. |
-
-Les dimensions sont propres aux encodeurs, avec 1 024 valeurs attendues pour BGE-M3 et 512 pour CLIP. Elles devront être vérifiées sur les vecteurs produits par la configuration retenue. [Fiche BGE-M3](https://huggingface.co/BAAI/bge-m3) · [Configuration CLIP](https://huggingface.co/sentence-transformers/clip-ViT-B-32/blob/main/0_CLIPModel/config.json) · [Stockages vectoriels LlamaIndex](https://developers.llamaindex.ai/python/framework/module_guides/storing/vector_stores/)
-
-### Parcours d’une question dans Streamlit
-
-1. **Entrée.** `app.py` charge le PDF importé ou le manuel SAN par défaut, calcule son SHA-256 complet et appelle `parse_pdf`. Les éléments reçoivent des repères locaux comme `P05-TEXT`, `P05-TAB01` et `P05-IMG01`. Le formulaire propose « Que signifie le voyant orange sur le SAN-LAB 2000 ? » et la requête CLIP `orange warning LED storage array front panel`.
-2. **Recherche.** « Indexer et rechercher » construit ou récupère l’index texte avec `make_text_index`. `text_search` renvoie jusqu’à 8 hits et `image_search` jusqu’à 6 hits. Chacun contient `id`, `page`, `rank`, `score` et `type`. Le texte et les tableaux partagent la même branche.
-3. **RRF et contexte.** `fuse_rrf` ajoute $1/(60+r)$ pour le premier hit d’une page dans chaque branche, avec $r$ à partir de 1. Une page classée première des deux côtés obtient $2/61 \approx 0{,}03279$. Le tri des égalités de l’application suit l’ordre d’insertion. La route garde trois pages par défaut. `build_context` reprend le début des textes et des tableaux de ces pages, jusqu’à 2 700 caractères par élément et 8 500 au total. Elle joint la première image disponible dans l’ordre des pages par défaut. Les preuves sont affichées puis conservées en session avec la question et le hash du PDF.
-4. **Inférence.** « Générer la réponse avec Qwen3.8:27B » appelle `call_vlm` avec la question en session. Le message système demande une réponse documentaire limitée aux preuves, une clarification si nécessaire et un objet JSON. Le message utilisateur contient les extraits délimités, les références autorisées et les octets d’image. Le client contacte `127.0.0.1:11434` avec un timeout de 240 s, `format='json'`, température 0, contexte 4 096 par défaut, 700 tokens en sortie et `keep_alive='0s'`. L’application ne définit pas explicitement `think`.
-5. **Affichage.** `json.loads` décode la réponse, puis `validate_citations` compare chaque couple `(id, page)` au lot de preuves. Le texte de la réponse est rendu avant le résultat de ce contrôle. Un JSON invalide entraîne l’affichage brut. Une référence structurellement valide atteste que la preuve a été fournie au modèle. Le soutien de l’affirmation demande un contrôle séparé.
-
-Ces étapes correspondent à `app.py:34` (extraction), `:81` (index), `:106` (recherche), `:128` (RRF), `:145` (contexte), `:168` (appel Ollama) et `:275` (génération et affichage). Les fichiers sources résident pour l’instant dans la copie locale candidate.
-
-Le **notebook** utilise les limites 6 hits texte, 5 visuels, 4 pages, un départage des égalités par numéro de page et les extraits des hits. Il passe un schéma à Ollama puis réessaie en mode JSON simple si la sortie ne peut pas être utilisée, avec `think=False`, un contexte de 8 192 et des budgets de 1 400 puis 1 800 tokens. La cellule 34 vérifie la provenance et journalise la session. Dans la sortie historique, les pages sont classées 5, 2, 4 et 3. La réponse cite le texte, le tableau et FIG-04 en page 5, explique que le voyant orange peut correspondre à AL-01, AL-02 ou AL-04 et demande le code et le contexte. Voir les [résultats de l’enquête](#h-tests-et-validation) pour le statut des essais.
-
-### Limites et exemple de maintenance
-
-Un technicien recherche le sens d’un voyant orange. La page 5 du manuel montre plusieurs causes possibles dans le simulateur. Aujourd’hui, Streamlit reconstruit son index après un redémarrage ou pour un PDF modifié. Les identifiants d’élément se répètent entre manuels. Une mise à jour du tableau d’alarmes réclame donc une nouvelle indexation du manuel actif et la session précédente reste attachée à son ancien hash. Avec des révisions explicites, le technicien consulte le manuel actif, tandis que l’équipe peut vérifier de quelle version vient chaque preuve.
-
-- Le stockage texte et le visuel sont couplés au cycle de vie de Streamlit. Les exports du notebook ne sont pas consommés par l’interface.
-- Les identifiants de page et d’élément sont locaux. Les hits ne portent pas une révision active et l’index n’a ni catalogue ni contrat de version de modèle.
-- Le choix de preuves par page peut reprendre un passage différent du chunk trouvé. La requête visuelle est saisie à part, souvent en anglais. Une requête visuelle vide est tout de même encodée si le PDF contient des images.
-- Certains échecs d’extraction de tableaux ou d’images sont ignorés. Les PDF scannés et les schémas vectoriels exigent une stratégie d’extraction supplémentaire. Le ticket 2 traitera aussi la pertinence des preuves et des citations.
-- L’interface garde la question enregistrée lors du dernier clic de recherche. Modifier le formulaire puis générer directement peut donc produire une réponse à la question précédente. Le parcours de référence rejoue la recherche après chaque changement.
-- Streamlit et le notebook divergent sur les paramètres, les formats, les messages et les contrôles. Un parcours de référence est nécessaire pour isoler les effets du nouveau stockage.
-
-### Environnement observé
-
-| Élément | Mesure ou version |
-| --- | --- |
-| Machine | Windows 11 Home `10.0.26200`, Intel Core i7-14700HX, 20 cœurs et 28 processeurs logiques. 31,7 Gio de RAM physique détectée et environ 260 Gio libres sur `C:`. |
-| GPU | RTX 4070 Laptop, 8 188 Mio VRAM dont 7 943 libres lors du relevé, pilote 621.24. Le libellé Mac M3 / 36 Go de l’interface décrit l’environnement pédagogique initial. |
-| Python et outils | Python global 3.11.9, `uv` 0.13.7. Environnement voisin du laboratoire Python 3.12.10, accompagné d’un `pyproject.toml` et d’un `uv.lock` du laboratoire. |
-| Bibliothèques du laboratoire | PyMuPDF 2.1, pandas 3.1.1, NumPy 2.5.4, Pillow 13.0.0, Streamlit 1.67.0, LlamaIndex Core 0.14.25, intégration HF 0.8.0, Sentence Transformers 6.2.0, Transformers 5.22.2, PyTorch 2.15.0, client Ollama 0.6.3, ipykernel 7.4.0 et pytest 9.2.0. Ce relevé décrit un environnement disponible, pas des dépendances déclarées par MaintiDoc. |
-| Inférence et caches | Ollama 0.40.18 répond à `ollama list`. `qwen3.8:27b` existe localement en Q4_K_M, 17 Go selon Ollama. `ollama show` annonce la vision et un thinking actif par défaut. Le fichier du modèle dépasse la VRAM. Pendant l’essai Streamlit, `ollama ps` a affiché 71 % CPU / 29 % GPU avec un contexte de 4 096 et une taille de 18 Go pour le modèle chargé. Les poids BGE-M3 et CLIP ont été chargés depuis les caches locaux. |
-| Docker | Client Docker 29.7.2 et WSL2 présents. `docker info` échoue sur la connexion à Docker Desktop. Le démarrage du moteur et les mesures de Qdrant font partie de la validation à venir. |
+**Exemple illustratif.** Un manuel de démonstration contient un tableau décrivant un voyant et un schéma de panneau. Lors d’une révision, le tableau change. Le système doit rechercher de façon cohérente dans le tableau et le schéma de la version active. Les autres documents restent interrogeables et la citation permet de retrouver la version et la page.
 
 ## C. Technologies et fondements
 
-### Embeddings, similarité et recherche
+### Représentations et similarité
 
-Un **embedding** est une liste de nombres calculée à partir d’un contenu. BGE-M3 produit une représentation du texte d’une page, d’un tableau ou d’une question. CLIP associe une image et un texte compatible dans un espace visuel partagé. Chaque encodeur a ses poids, ses règles de prétraitement et sa dimension. Deux modèles peuvent produire des vecteurs de même dimension dans des espaces incompatibles. Le profil conserve donc aussi le modèle, la révision et la configuration.
+Un **embedding** transforme un contenu en vecteur de nombres. Une requête textuelle et un extrait sont comparables si leur encodeur et leur préparation les placent dans le même espace. Dans la branche image, l’encodeur de requête et l’encodeur d’image doivent partager un espace. Un nombre égal de dimensions ne suffit pas à assurer cette compatibilité. Chaque branche associe donc sa dimension, sa métrique et la révision exacte de ses encodeurs à un profil.
 
-La similarité **cosinus** mesure l’alignement de deux vecteurs non nuls $u$ et $v$.
+La **similarité cosinus** mesure l’alignement de deux vecteurs non nuls. Sa formule est le produit scalaire divisé par le produit des normes. Avec `q = (1, 0)`, `a = (2, 0)` et `b = (1, 1)`, on obtient respectivement `1` et `1/√2 ≈ 0,707`. Les vecteurs unitaires ramènent le calcul au produit scalaire. Pour ces mêmes vecteurs unitaires, la distance euclidienne donne le même classement. Avec des vecteurs non normalisés, la métrique peut modifier l’ordre. Le cosinus est une hypothèse de départ à valider pour chaque profil.
 
-$$
-\cos(u,v)=\frac{u\cdot v}{\|u\|_2\|v\|_2}
-$$
+La recherche **exacte** compare tous les candidats admissibles et fournit une référence avant toute optimisation. Son coût de calcul direct croît avec le nombre de vecteurs et leur dimension. La recherche **approchée** explore une partie des candidats et s’évalue par rapport au classement exact. Avec HNSW, les couches supérieures d’un graphe conduisent vers une région voisine et les couches inférieures affinent la recherche. Un rappel de 0,8 sur un top-10 indique huit résultats exacts retrouvés sur dix. HNSW mobilise des ressources à la construction et aux écritures. Son activation dépendra de mesures sur un jeu représentatif. [Article HNSW](https://arxiv.org/abs/1603.09320)
 
-Exemple illustratif en deux dimensions. Pour $q=(1,0)$, $a=(2,0)$ et $b=(1,1)$, les similarités valent 1 et $1/\sqrt{2}\approx0{,}707$. Si les vecteurs sont normalisés, le produit scalaire suffit. Une alternative est la distance euclidienne. Pour des vecteurs unitaires, sa valeur au carré est $2-2\cos(u,v)$ et donne le même ordre. Le produit scalaire brut tient aussi compte de la longueur des vecteurs. Le cosinus est proposé pour préserver la référence observée.
+### Collections, tables, métadonnées et persistance
 
-La recherche **exacte** évalue tous les candidats autorisés. Avec $N$ vecteurs de dimension $d$, le calcul direct est de l’ordre de $O(Nd)$, hors sélection du top-k. La recherche **approchée** (ANN) explore un sous-ensemble. Elle peut accélérer les requêtes avec un compromis sur le rappel, la mémoire et le temps d’indexation.
+Une **base vectorielle** relie un identifiant et un vecteur à des métadonnées. Qdrant regroupe des points dans des collections. Dans PostgreSQL avec pgvector, des tables peuvent fixer une dimension par branche et relier chaque vecteur à une révision avec une clé étrangère. Un filtre sur le document et sa révision réduit le lot de candidats avant le calcul du top-k exact.
 
-**HNSW** organise les vecteurs en graphe avec plusieurs niveaux. Les niveaux supérieurs offrent des sauts vers une région proche. Les niveaux inférieurs explorent davantage de voisins pour affiner les résultats. Dans une comparaison ultérieure, `ef` élargit l’exploration de la requête, `m` règle la connectivité et `ef_construct` agit sur le travail de construction. Un rappel ANN illustratif de 0,8 correspond à 8 résultats du top-10 exact retrouvés sur 10. L’ANN est une option de Qdrant et de pgvector. Le ticket part en mode exact pour reproduire le comportement. [Article HNSW](https://arxiv.org/abs/1603.09320) · [Indexation Qdrant](https://qdrant.tech/documentation/manage-data/indexing/)
+La **persistance** conserve les données sur un support durable. Pour PostgreSQL, le répertoire de données persiste sur un volume et le journal d’écriture participe à la récupération après interruption. Le test doit redémarrer le processus et le service en réutilisant le même volume et retrouver des points identiques sans rappeler un encodeur. La présence d’un fichier ou d’un volume ne suffit pas à établir le résultat du test. [Documentation pgvector](https://github.com/pgvector/pgvector) · [Stockage Qdrant](https://qdrant.tech/documentation/manage-data/storage/)
 
-### Stockage, collections et filtrage
-
-Une **base vectorielle** associe un identifiant, un vecteur et des attributs. Dans Qdrant, un **point** contient ces informations. Une **collection** regroupe des points partageant une configuration vectorielle. Le **payload** porte les métadonnées filtrables comme `doc_id` et `revision_id`. Dans PostgreSQL, une table contient des lignes avec des colonnes ordinaires et des colonnes `vector(n)` fournies par pgvector. Une recherche filtrée limite les candidats à un document et une révision avant de sélectionner les meilleurs résultats. Elle empêche une ancienne version du tableau des alarmes de prendre la place d’une source active.
-
-La **persistance** enregistre l’état sur disque pour le retrouver après arrêt. Qdrant utilise un journal d’écritures et un stockage de segments. Un volume nommé conserve les données du serveur entre les recréations du conteneur. Les sources, artefacts et le registre doivent aussi résider dans un répertoire persistant. La sauvegarde et la restauration se vérifient sur cet ensemble de données. [Collections Qdrant](https://qdrant.tech/documentation/manage-data/collections/) · [Stockage Qdrant](https://qdrant.tech/documentation/manage-data/storage/) · [Démarrage local et volume](https://qdrant.tech/documentation/quickstart/)
-
-### Qdrant ou PostgreSQL avec pgvector
+### Comparaison et recommandation
 
 | Critère | Qdrant | PostgreSQL avec pgvector |
 | --- | --- | --- |
-| Adéquation au prototype | Deux collections spécialisées derrière une interface de stockage Python. | Deux tables vectorielles et catalogue relationnel dans un même serveur. Pertinent si le corpus doit être joint à des tables SQL partagées. |
-| Multimodalité | Collections séparées ou vecteurs nommés. Chaque espace a sa propre dimension et sa métrique. | Tables ou colonnes `vector(n)` séparées. Les dimensions peuvent différer avec un schéma et des index adaptés. |
-| Persistance et cohérence | Persistance du serveur via volume, points et métadonnées. Publication atomique de deux collections à gérer côté application. | Transactions SQL, clés et contraintes cohérentes entre tables, volume PostgreSQL et procédures de sauvegarde. |
-| Filtrage | Payload typé, filtres et index dédiés. | Colonnes SQL ou `JSONB`, contraintes et index PostgreSQL, avec possibilité de jointures. |
-| Indexation | Recherche exacte et HNSW avec optimisation en arrière-plan. L’index de payload peut aider les filtres. | Exact, HNSW et IVFFlat. HNSW coûte généralement plus de mémoire et de construction qu’IVFFlat. IVFFlat apprend des groupes de vecteurs pour limiter la recherche à certaines listes. Avec un index approché, le filtrage peut nécessiter des scans itératifs selon le plan. |
-| Hybride | API de requêtes multiétapes et combinaison dense/sparse. Les fonctionnalités lexicales et la fusion proposées dépendent de la version. | Recherche dense avec pgvector et Full Text Search PostgreSQL via `tsvector`/`tsquery`. Fusion à construire dans SQL ou Python. |
-| Ressources | Coût du service, des vecteurs, des payloads et de HNSW. Stockage disque configurable. | Coût du serveur, des caches, de la maintenance PostgreSQL et des index. Dimensionner selon le corpus, la quantité de colonnes et la concurrence. |
-| Mise en place | Conteneur Qdrant, client Python et volume. Registre local léger pour les révisions. | Image PostgreSQL avec extension et migrations SQL, rôles, volumes et procédures de maintenance. |
+| Adéquation au dépôt | API spécialisée. Les deux collections demandent un protocole applicatif pour publier une révision ensemble. | Le catalogue, les vecteurs et la révision active peuvent partager une transaction. Le dépôt laisse ce choix ouvert, puisqu’il ne déclare aucun backend. |
+| Multimodalité | Collections indépendantes ou vecteurs nommés, avec dimensions et métriques propres. | Deux tables à dimension fixe par profil ou famille de profils. Relations vers un catalogue partagé. |
+| Persistance | Stockage et journal Qdrant sur volume. | Stockage et journal PostgreSQL sur volume. Contraintes et transaction sur les écritures des deux tables. |
+| Métadonnées | Payload, index de filtres. | Colonnes typées, clés, jointures et index SQL. |
+| Indexation | Exacte et HNSW. Effets de l’optimisation en arrière-plan à mesurer. | Exacte, HNSW et IVFFlat. Temps de construction, coût d’écriture et effets des filtres à mesurer. |
+| Hybride | Requêtes denses et sparse et fusion multiétape selon la version. | Recherche dense avec pgvector et recherche lexicale PostgreSQL. La fusion peut se faire en SQL ou dans l’application. |
+| Ressources | Coût du service, des payloads et des index. | Coût du serveur, des connexions, du cache et des index. |
+| Déploiement et maintenance | Image serveur, volume et client. Catalogue transactionnel à concevoir si nécessaire. | Image incluant l’extension, volume, migrations SQL et gestion des comptes. |
 
-Les coûts ci-dessus sont des caractéristiques techniques. Le corpus et la machine n’ont fait l’objet d’aucun benchmark comparatif. Pour 1 000 vecteurs de chacune des deux dimensions en `float32`, le volume brut est d’environ 5,86 Mio, hors payloads, index, journal, images et modèles. [Documentation pgvector](https://github.com/pgvector/pgvector) · [PostgreSQL Full Text Search](https://www.postgresql.org/docs/current/textsearch-intro.html) · [Qdrant Hybrid Queries](https://qdrant.tech/documentation/hybrid-queries/)
+[Collections Qdrant](https://qdrant.tech/documentation/manage-data/collections/) · [Requêtes hybrides Qdrant](https://qdrant.tech/documentation/hybrid-queries/) · [pgvector](https://github.com/pgvector/pgvector) · [Recherche plein texte PostgreSQL](https://www.postgresql.org/docs/current/textsearch-intro.html)
 
-**Recommandation proposée.** Un serveur Qdrant local avec deux collections, un volume nommé et le client Python. Le besoin immédiat est la recherche multimodale avec deux espaces indépendants et un chemin direct vers les recherches du ticket 2. Le registre de révisions tient dans SQLite, fourni via `sqlite3`, avec les PDF et images dans un répertoire local persistant. SQLite utilise une transaction courte de publication et coordonne les lectures et écritures locales. PostgreSQL avec pgvector reste une alternative cohérente si les jointures SQL et la transaction entre les deux modalités deviennent prioritaires. Une seule base vectorielle est proposée. [Transactions SQLite](https://www.sqlite.org/lang_transaction.html)
-
-Pour l’intégration Python, conserver la transformation LlamaIndex et les encodeurs évite de changer le contenu des vecteurs. Le client Qdrant direct expose les deux collections, le filtre obligatoire et le cycle d’écriture. L’adaptateur vectoriel LlamaIndex et un Qdrant embarqué sont des alternatives. La recommandation retient une intégration explicite et un serveur local testable par redémarrage. Cette base vise une instance locale MaintiDoc avec un registre partagé sur le même disque. La coordination distribuée sera à réévaluer si le déploiement cible change.
+**Recommandation provisoire.** PostgreSQL avec pgvector permet de gérer la provenance, la déduplication et les deux écritures dans une transaction SQL. Cette propriété répond directement au besoin de mettre à jour un document complet dans un dépôt sans backend existant. Qdrant serait à reconsidérer si un corpus et des charges autorisés démontraient un besoin prioritaire de recherche vectorielle spécialisée. Le plan retient un seul backend. Cette recommandation est une décision de conception, sans benchmark ni versions de dépendances validés.
 
 ## D. Architecture avant et après
 
 ```mermaid
 flowchart LR
-    A["Streamlit + PDF courant"] --> T["Cache du processus<br/>Index texte LlamaIndex"]
-    A --> I["Cache du processus<br/>Matrice image NumPy"]
-    T --> R["RRF, preuves, Ollama"]
-    I --> R
-    N["Notebook"] --> X["Exports texte LlamaIndex<br/>Matrice NPZ et JSON"]
+    G["Avant · dépôt initial"] --> R["README.md"]
+    G --> L["LICENSE"]
 ```
 
-Le processus Streamlit possède ses propres index. Les exports du notebook illustrent un stockage sur fichiers indépendant de la route interactive.
+Le dépôt initial fournit le nom et la licence du projet. Une migration d’index n’a de sens que si des index sont fournis dans le dépôt.
 
 ```mermaid
 flowchart LR
-    UI["Streamlit"] --> S["Ingestion et recherche<br/>Interface de stockage Python"]
-    PDF["PDF"] --> P["PyMuPDF et encodeurs actuels"] --> S
-    S <--> T["Qdrant · texte et tableaux"]
-    S <--> I["Qdrant · images"]
-    S <--> M["SQLite · registre actif"]
-    S <--> F["Fichiers · PDF et images"]
-    S --> R["RRF par page, contexte et Ollama"]
-    R --> UI
+    A["Entrée d’ingestion"] --> I["Extraction et encodage"]
+    I --> P["Stockage PostgreSQL + pgvector"]
+    P --> T["Table texte"]
+    P --> V["Table image"]
+    P --> C["Catalogue et révisions"]
+    Q["Requête de test ou interface fournie"] --> S["Recherche filtrée"]
+    S <--> P
+    S --> E["Candidats et provenance"]
 ```
 
-Le changement porte sur la construction, la lecture et le cycle de vie des index. Les boutons Streamlit, l’extraction, les encodeurs, la fusion, le contexte et l’inférence restent la référence de compatibilité.
+L’ingestion et le stockage sont séparés de l’entrée de recherche. Les points d’interface ou d’intégration se définiront à partir des éléments effectivement livrés ou du scénario de démarrage approuvé.
 
-## E. Flux de données et fonctionnement interne
-
-### Ingestion et embeddings
+## E. Flux de données et mécanismes
 
 ```mermaid
 flowchart LR
-    A["PDF et source logique"] --> B["Valider puis calculer SHA-256"]
-    B --> C{"Version et profil déjà actifs ?"}
-    C -->|Oui| D["Renvoyer le document existant"]
-    C -->|Non| E["PyMuPDF<br/>Extraire les éléments"]
-    E --> T["Pages et tableaux<br/>SentenceSplitter puis BGE-M3"]
-    E --> I["Images RGB<br/>CLIP"]
-    T --> VT["Vecteurs texte 1 024d"]
-    I --> VI["Vecteurs image 512d"]
-    VT --> V["Valider les vecteurs et préparer les points"]
-    VI --> V
-    V --> W["Écrire les deux collections puis publier la révision"]
+    P["PDF autorisé ou fixture étiqueté"] --> H["Validation et SHA-256"]
+    H --> D{"Contenu et profils déjà actifs ?"}
+    D -->|Oui| N["Retour idempotent"]
+    D -->|Non| X["Extraire et tracer page et élément"]
+    X --> T["Texte et tableaux<br/>Découpage et encodeur texte"]
+    X --> I["Images et schémas extraits<br/>Encodeur visuel"]
+    T --> V["Validation des profils et vecteurs"]
+    I --> V
+    V --> A["Transaction PostgreSQL"]
 ```
 
-Les deux branches partagent la provenance du PDF et conservent leurs modèles, `top_k` et dimensions propres. Les tableaux suivent la branche texte. Les images d’origine sont conservées comme fichiers pour l’affichage et l’inférence.
-
-```mermaid
-flowchart LR
-    T["Texte de page ou tableau"] --> S["Découpage des documents"]
-    S --> B["BGE-M3<br/>Encodeur texte"]
-    QT["Question du technicien"] --> B
-    B --> V1["Espace texte 1 024d<br/>Chunks proches de la question"]
-    I["Image RGB extraite"] --> CI["CLIP<br/>Encodeur visuel"]
-    QI["Description du visuel"] --> CT["CLIP<br/>Encodeur texte"]
-    CI --> V2["Espace CLIP partagé 512d<br/>Images proches de la description"]
-    CT --> V2
-```
-
-Chaque branche compare la représentation de la requête à celles du corpus dans le même espace. CLIP dispose de deux encodeurs qui projettent leurs sorties dans un espace partagé. Les rangs issus de ces recherches alimentent le RRF.
-
-1. Déterminer la source logique dans le corpus et calculer le SHA-256 du PDF complet. Un nom de fichier est un libellé, utilisable pour l’affichage. L’API d’administration désigne le document à mettre à jour par son `doc_id`.
-2. Vérifier le type du contenu, la limite d’upload, la lisibilité du PDF et la disponibilité de l’environnement. Distinguer un PDF vide, un problème d’extraction et une absence de visuel acceptable.
-3. Reprendre les transformations du prototype, y compris la représentation des tableaux et les métadonnées déjà incluses dans le texte encodé par LlamaIndex. Les nouvelles métadonnées de stockage vont dans le payload pour préserver l’entrée de l’encodeur. Mesurer la dimension des sorties et valider la dimension attendue, les valeurs finies et la norme non nulle. Valider aussi le vecteur de requête avant l’appel réseau.
-4. Préparer les fichiers localement par hash, publier les fichiers complets par renommage atomique sur le même volume et vérifier leur lisibilité. Les noms internes sont construits à partir des identifiants, jamais à partir d’un chemin fourni par un PDF.
-5. Appeler le client Qdrant pour créer ou vérifier les collections, faire des `upsert` avec attente de confirmation, rechercher avec `query_points` et supprimer par identifiants ou filtre de révision. Vérifier le schéma des collections au démarrage. Pour l’initialisation, distinguer une collection absente d’une collection à configuration incompatible. [API Query Points](https://api.qdrant.tech/api-reference/search/query-points) · [Opérations Qdrant sur les points](https://qdrant.tech/documentation/manage-data/points/)
-
-### Organisation interne de l’index
-
-```mermaid
-flowchart TB
-    Q["Serveur Qdrant"] --> T["Collection texte<br/>Cosine · 1 024d"]
-    Q --> I["Collection images<br/>Cosine · 512d"]
-    T --> TS["Segments · vecteurs, IDs, payloads"]
-    I --> IS["Segments · vecteurs, IDs, payloads"]
-    TS --> D["Volume persistant"]
-    IS --> D
-    TS -.-> F["Filtres sur le document et sa publication active"]
-    IS -.-> F
-```
-
-Les points texte représentent les chunks. Les points visuels représentent les images extraites. Au départ, `exact=True` est demandé pour la recherche. Les segments et leur configuration persistent dans Qdrant, avec indexation de payload selon les champs réellement filtrés. Le réglage HNSW et le passage à la recherche approchée dépendront de mesures.
-
-### Métadonnées et identifiants
+L’extraction et l’encodage se font avant la transaction. Celle-ci vérifie à nouveau la version de départ et les contraintes d’unicité avant de publier les deux branches.
 
 ```mermaid
 erDiagram
     DOCUMENT ||--o{ REVISION : possede
-    REVISION ||--o{ PUBLICATION : publie
-    PUBLICATION ||--o{ POINT : contient
-    REVISION ||--o{ ARTEFACT : conserve
-    PROFIL ||--o{ POINT : encode
+    REVISION ||--o{ TEXT_CHUNK : decrit
+    REVISION ||--o{ IMAGE_CHUNK : decrit
+    EMBEDDING_PROFILE ||--o{ TEXT_CHUNK : encode
+    EMBEDDING_PROFILE ||--o{ IMAGE_CHUNK : encode
     DOCUMENT {
         uuid doc_id PK
-        string source_key
-        uuid active_publication_id
+        string source_key UK
+        uuid active_revision_id
     }
     REVISION {
         uuid revision_id PK
-        string pdf_sha256
-        string pipeline_version
-        string source_name
-    }
-    PUBLICATION {
-        uuid publication_id PK
-        uuid revision_id FK
-        string status
-    }
-    POINT {
-        uuid point_id PK
-        uuid chunk_id
-        string element_id
-        int page
-        string modality
-        int chunk_ordinal
-    }
-    PROFIL {
-        string profile_id PK
-        string model_ref
-        string model_revision
-        int dimension
-        string metric
-    }
-    ARTEFACT {
+        uuid doc_id FK
         string content_sha256
-        string storage_key
+        string pipeline_fingerprint
+    }
+    TEXT_CHUNK {
+        uuid chunk_id PK
+        uuid revision_id FK
+        int page
+        string element_key
+    }
+    IMAGE_CHUNK {
+        uuid chunk_id PK
+        uuid revision_id FK
+        int page
+        string asset_ref
+    }
+    EMBEDDING_PROFILE {
+        string profile_id PK
+        string model_revision
+        int dimensions
+        string metric
     }
 ```
 
-Le registre conserve le document, son pointeur de publication, les révisions et les profils. Les points dans Qdrant portent les clés de recherche et de provenance. Les fichiers persistent hors de la base vectorielle.
+Ce schéma logique distingue document, révision, éléments retrouvables et profils. Les tables de chunks porteront aussi le vecteur et la provenance utile, dont le repère source, l’ordinal et les coordonnées lorsqu’elles sont disponibles. Les artefacts devront être conservés avec une référence persistante. Le choix entre stockage dans la base pour un petit fixture et fichiers immuables référencés se fera après estimation de leur taille.
 
-| Champ ou règle | Proposition |
+| Identité ou donnée | Règle proposée |
 | --- | --- |
-| Document | `doc_id` indépendant du nom et attribué à une source logique unique dans le corpus. Il reste stable si le manuel est renommé ou mis à jour. |
-| Révision | Identifiant déterministe dérivé du document, du SHA-256 du PDF et de la signature du pipeline, comprenant les deux profils. Le registre conserve la révision active par document. |
-| Élément et point | Conserver l’identifiant source existant et dériver un UUID de chunk à partir de la révision, de l’élément, de la modalité et de l’ordinal. Utiliser un `publication_id` persistant par tentative logique de publication pour dériver les IDs physiques des points. Un rejeu de la même publication redonne les mêmes IDs. Une réactivation crée une nouvelle publication tout en conservant l’ID logique du chunk. |
-| Payload et artefacts | `doc_id`, `revision_id`, `publication_id`, `chunk_id`, nom du fichier, SHA-256 complet, page, modalité, ID d’élément, ordinal, `profile_id`, éventuellement `bbox` et référence de l’image ou de l’extrait. Conserver le texte de l’élément source pour reproduire le contexte Streamlit. |
-| Profil | Identité et révision exacte des poids, intégration, dimension, normalisation, métrique, paramètres de texte/image, versions de prétraitement et de découpage. Tester le cas d’un autre modèle de même dimension. Toute migration de profil exige une réindexation explicite dans un espace compatible. |
-| Dédoublonnage | La même source et le même contenu/profil rejouent la même révision sans inférence d’embedding supplémentaire. Si un autre nom ou import présente le même PDF actif, indiquer le document déjà indexé plutôt que copier ses vecteurs. Vérifier cette règle sous transaction et contrainte d’unicité sur le hash actif dans le corpus. |
-
-### Cycle de vie d’une mise à jour
+| Document | `doc_id` stable pour une source logique. Une mise à jour désigne ce document explicitement. |
+| Révision | Identité dérivée de `doc_id`, du SHA-256 du contenu et de l’empreinte du pipeline. Celle-ci couvre extraction, découpage et paramètres des profils. |
+| Chunk ou image | Identifiant déterministe par révision, modalité, élément et ordinal. Il reste identique au rejeu de la même révision. |
+| Profils | Identité des modèles, révision, configuration requête/contenu, dimension, métrique, normalisation. Rejeter les valeurs non finies, les vecteurs nuls pour le cosinus et les dimensions ou profils incompatibles. |
+| Doublons | Réutiliser le document actif pour un contenu identique dans le même corpus ou signaler le conflit de source. Appliquer la contrainte en base pour couvrir les écritures concurrentes. |
+| Index | Deux tables et leurs filtres de révision. Recherche exacte d’abord. Fixer les dimensions dans les migrations après validation des profils. |
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Preparation
-    Preparation --> RevisionActive: deux écritures confirmées puis commit
-    Preparation --> Echec: extraction, écriture ou validation échouée
-    Echec --> Preparation: rejouer avec les mêmes IDs
-    RevisionActive --> Preparation: nouveau PDF ou profil
-    RevisionActive --> Retiree: publication d’une autre révision ou retrait
-    Retiree --> Nettoyee: purge vérifiée
+    [*] --> Preparee
+    Preparee --> Active: validation et commit
+    Preparee --> Echouee: erreur ou conflit
+    Echouee --> Preparee: nouvelle tentative
+    Active --> Remplacee: nouvelle révision
+    Active --> Retiree: suppression
+    Remplacee --> Purgee: politique de rétention
+    Retiree --> Purgee: suppression confirmée
 ```
 
-Pendant la préparation, la révision précédente reste active. Le commit du registre rend la nouvelle révision accessible en une seule transition logique pour les deux branches.
-
-Pour chaque ajout ou remplacement, préparer les vecteurs hors du verrou. Juste avant les écritures, acquérir une transaction SQLite `BEGIN IMMEDIATE` et revérifier la version de départ et les doublons. En cas de mise à jour concurrente, retourner un conflit explicite. Écrire et confirmer les paquets des deux collections avec des délais bornés. Publier le pointeur de révision par commit seulement lorsque les écritures et les artefacts ont été vérifiés.
-
-La recherche passe par le même verrou local pendant la lecture du pointeur actif et les deux appels filtrés, avec un délai d’attente explicite. Le filtre inclut aussi le `publication_id`. Calculer les embeddings de requête avant l’acquisition et relâcher le verrou avant la génération. Cela empêche le nettoyage de couper une lecture entre les branches. Le registre journalise l’identifiant de publication avant les écritures distantes. Si une écriture échoue avant commit, cette publication reste invisible. Après une panne, réconcilier les publications orphelines sous verrou. Une publication abandonnée reste distincte de tout nouvel essai. Une purge retardée vise uniquement l’identifiant de la publication retirée. La suppression retire d’abord le pointeur actif et met les ressources en attente de purge. La purge peut reprendre et préserve les artefacts encore référencés. Les autres manuels restent indexés.
-
-Cette coordination sérialise la courte section qui accède au stockage entre les sessions locales. Vérifier la latence et les timeouts sur le corpus SAN. Les appels et le nettoyage passent par le même registre. Les ports du serveur restent en loopback sur la machine de développement.
-
-Le test de suppression doit aussi contrôler les deux collections après la purge. Un délai dépassé sur un appel distant peut laisser une écriture en cours. Le registre conserve de quoi réexaminer la publication orpheline lors de la réconciliation suivante, y compris après un premier nettoyage.
-
-### Séquence d’une requête
+L’ancienne révision reste active jusqu’au commit. La recherche lit un instantané cohérent des deux branches. Le retrait et la suppression des points se font dans une transaction. Toute purge d’artefacts hors base vérifie les références restantes et supporte un rejeu. Le premier incrément spécifiera la rétention et testera le comportement après échec partiel.
 
 ```mermaid
 sequenceDiagram
-    actor U as Technicien
-    participant UI as Streamlit
-    participant R as Retrieval Python
+    actor U as Appelant
+    participant R as Service de recherche
     participant E as Encodeurs
-    participant M as Registre SQLite
-    participant Q as Qdrant
-    participant L as Ollama
-    U->>UI: Indexer et rechercher
-    UI->>R: Question, description visuelle, doc_id
-    R->>E: Encoder les deux requêtes nécessaires
-    R->>M: Verrou local et lecture de la révision active
-    R->>Q: Query texte avec filtre de publication et top-k
-    Q-->>R: IDs, rangs reconstruits, scores et payloads
-    opt Images indexées
-        R->>Q: Query image avec le même filtre
-        Q-->>R: Candidats visuels
+    participant P as PostgreSQL + pgvector
+    U->>R: Question, description visuelle éventuelle, portée
+    R->>E: Encoder par profil
+    R->>P: Ouvrir un instantané de lecture
+    R->>P: Top-k texte filtré sur les révisions actives
+    P-->>R: Chunks, scores et provenance
+    opt Branche visuelle demandée
+        R->>P: Top-k image dans le même instantané
+        P-->>R: Images, scores et provenance
     end
-    R->>M: Clore la lecture après collecte des preuves
-    R-->>UI: Fusion RRF et preuves
-    U->>UI: Générer la réponse
-    UI->>L: Question et preuves, image éventuelle
-    L-->>UI: JSON à contrôler puis afficher
+    R-->>U: Candidats séparés et références
 ```
 
-Le filtre porte sur le document et sa publication active pour les deux recherches. Les références des candidats incluent leur document, leur révision et leur page. La route Streamlit continue à chercher dans le manuel sélectionné. Si la publication a changé au moment de la génération, la session de recherche est invalidée et l’utilisateur est invité à relancer la recherche.
+Une requête renvoie des candidats par modalité. Une absence de résultat se distingue d’une erreur de validation, d’un conflit de version ou d’une indisponibilité de la base. Le ticket 2 ajoute ou améliore ensuite la fusion et la sélection de preuves.
 
 ## F. Plan de mise en œuvre
 
-| Sous-tâche | Action | Critère d’acceptation |
+| Étape | Action après approbation | Acceptation |
 | --- | --- | --- |
-| T1.1 — Fixer la référence | Après approbation, intégrer le minimum du prototype SAN confirmé et relever ses résultats de référence. | Les fichiers approuvés ont une provenance connue. Le parcours Streamlit et ses paramètres sont documentés et rejouables avec l’environnement verrouillé. |
-| T1.2 — Valider les choix | Vérifier les versions de dépendances, le démarrage Docker et la disponibilité des poids locaux. | Version ou digest Qdrant et client fixés après test sur Windows. Connexion locale et stockage après redémarrage vérifiés. Toute dépendance ajoutée a un rôle précis. |
-| T1.3 — Formaliser le contrat | Décrire les identifiants, la provenance, les profils, les deux collections et l’API de stockage. | Une révision rejouée donne les mêmes IDs. Une mauvaise dimension, un profil incompatible et une métadonnée invalide sont rejetés clairement. |
-| T1.4 — Construire le cycle de vie | Importer, mettre à jour, retirer et réconcilier les révisions sans reconstruction globale. | Un import en double ne crée pas de points supplémentaires. Une écriture partielle reste invisible. Le retrait et la purge reprennent après une panne. |
-| T1.5 — Intégrer Streamlit | Remplacer les index de session par les recherches filtrées en gardant l’interface et le contrat des preuves. | Les bases exacte locale et Qdrant sont comparées sur le même corpus, avec les mêmes modèles, paramètres et limites. Les ex æquo et écarts numériques sont vérifiés explicitement. |
-| T1.6 — Tester et faire la revue | Exécuter la suite progressive, la démo et le contrôle indépendant code/plan/tests. | Rapport avec commandes, résultats, écarts justifiés et revue des risques, dont la régression des deux modalités et la persistance après redémarrage. |
+| T1.1 — Qualifier les entrées | Confirmer la présence d’un corpus autorisé ou l’utilisation d’un fixture pédagogique. Vérifier tout prototype fourni dans le dépôt. | Périmètre et résultats de référence consignés. Les données synthétiques sont signalées. |
+| T1.2 — Valider la configuration | Vérifier moteur, version de l’extension, client et support de stockage. Choisir les profils selon l’environnement autorisé. | Versions reproductibles, dimensions effectivement produites et limites documentées. |
+| T1.3 — Mettre en place le stockage | Définir les migrations, les deux tables et les identifiants. | Initialisation rejouable et rejet des schémas ou profils incompatibles. |
+| T1.4 — Ajouter le cycle de vie | Ingestion idempotente, mise à jour et suppression ciblées, contraintes concurrentes. | Échec partiel sans état publié, doublon sans points supplémentaires, autre document préservé. |
+| T1.5 — Intégrer et vérifier la recherche | Rechercher dans chaque modalité et retourner la provenance. Si un point d’entrée est fourni, intégrer derrière ce point et rejouer son comportement. | Candidats déterministes sur le fixture, références vérifiables, distinction entre absence de résultat et panne. |
+| T1.6 — Démontrer et faire relire | Redémarrage, tests fonctionnels et revue indépendante de la réalisation. | Les preuves et résultats réels sont consignés. Les écarts et limites sont expliqués. |
 
 ## G. Documentation d’implémentation
 
-Les fichiers créés pendant l’enquête sont [`follow up/README.md`](README.md) et ce document. Les chemins d’implémentation seront fixés après confirmation de la base SAN. Les fichiers effectivement modifiés, les classes et fonctions, le schéma SQLite appliqué, les versions verrouillées, les extraits de code et les commandes de configuration seront consignés ici à mesure qu’ils deviennent vérifiables.
-
-Pour comparer les deux stockages, l’intégration devra notamment documenter l’équivalent de `make_text_index`, `make_visual_vectors` et le contrat de sortie de `text_search` et `image_search`. Le schéma et les appels de la section E servent de proposition de conception.
+Les seuls livrables présents sont les notes de suivi. Le schéma ci-dessus est conceptuel. Les migrations, chemins de code, interfaces, versions et commandes de lancement seront documentés à partir des fichiers et essais du ticket approuvé.
 
 ## H. Tests et validation
 
-### Observations de l’enquête
+L’investigation a vérifié le répertoire courant, la racine Git, l’état du travail et l’arbre initial. Aucun test applicatif n’est disponible dans le dépôt. Les mesures et résultats de la première note sont retirés de la référence.
 
-| Contrôle | Résultat |
-| --- | --- |
-| Provenance Git et fichiers locaux | Dépôt limité à deux fichiers. `app.py` et le PDF SAN ont le même SHA-256 dans les deux copies. Les sources des 37 cellules du notebook correspondent. |
-| Syntaxe et extraction | Compilation de `app.py` réussie. Exécution isolée de `parse_pdf` avec PyMuPDF 2.0 dans un environnement de contrôle existant. Résultat observé de 9 textes, 9 tableaux et 6 images. |
-| RRF et validation structurelle | Appels des fonctions du prototype avec rangs synthétiques et vrais éléments extraits. Page 3 à 0,03252, page 4 à 0,03227. `P03-TEXT` page 3 accepté, le même ID avec page 99 rejeté. |
-| Recherche interactive Streamlit | Exécution avec `streamlit.testing.v1.AppTest`, sur copie temporaire, poids locaux et question par défaut. Les pages ressortent dans l’ordre 5 (0,03227), 2 (0,03175), 1 (0,03154). Les preuves comprennent `P05-TEXT`, `P05-TAB01` et l’image `P05-IMG01`. Aucune erreur de recherche affichée. |
-| Génération interactive Streamlit | Le deuxième clic a déclenché le véritable appel Ollama. Statut affiché `needs_clarification`, codes AL-01, AL-02 et AL-04 expliqués, demande du code exact. `P05-TEXT` et `P05-TAB01` validés structurellement. L’image de la page 5 faisait partie des preuves transmises. Aucune erreur applicative. |
-| Temps observé | Un parcours complet à froid a pris environ 304,5 s dans le banc Streamlit, dont environ 234 s après la recherche. Cette observation unique inclut le chargement des modèles et les relances Streamlit. Le délai Ollama configuré dans l’application est de 240 s. |
-| Sortie historique du notebook | Classement 5, 2, 4, 3 et trois citations page 5. La sortie stockée indique `insufficient_evidence` puis « Vérification de provenance : OK ». C’est un résultat antérieur conservé dans le notebook du laboratoire. |
-| Docker et Qdrant | Docker CLI présent, moteur injoignable pendant l’enquête. Aucune mesure de persistance, de temps d’indexation ou de consommation mémoire de Qdrant. |
-| Documentation | Les dix blocs Mermaid de la feuille de route et du ticket sont acceptés par le parseur Mermaid. Les liens relatifs pointent vers les fichiers présents. |
-
-### Vérifications prévues après approbation
-
-| Type | Scénario et résultat attendu | Résultat observé |
+| Type | Scénario | Résultat attendu |
 | --- | --- | --- |
-| Unitaire | IDs stables, hash complet, profils incompatibles, vecteurs nuls, non finis ou de mauvaise dimension. Erreurs explicites avant publication. | À exécuter. |
-| Unitaire | Deux noms pour des octets identiques, ordre de départage et cas d’un PDF sans image. Pas de duplication, ordre documenté, branche texte disponible. | À exécuter. |
-| Intégration | Import, recherche par révision, deuxième import et redémarrage du processus et du conteneur avec le même volume. Les IDs, nombres de points et preuves restent cohérents. | À exécuter. |
-| Intégration | Échec forcé entre les écritures texte et image, timeout à issue incertaine, redémarrage et reprise. La révision antérieure seule est visible jusqu’au commit. | À exécuter. |
-| Intégration | Mise à jour concurrente, requête pendant une mise à jour, suppression répétée et réparation interrompue. Résultats d’une seule révision et suppression rejouable. | À exécuter. |
-| Fonctionnel | Modifier un PDF avec des données pédagogiques, supprimer le manuel, confirmer l’absence de résultats et vérifier que le second manuel conserve ses IDs et points. | À exécuter. |
-| Fonctionnel | Entrée illisible, aucune preuve, dossier d’artefacts inaccessible, base arrêtée ou révision de session retirée. Retours explicites et aucune publication partielle. | À exécuter. |
-| Régression | Comparer texte, image, fusion, références, budget d’extraits et livraison de l’image dans Streamlit. Contrôler la pertinence des preuves de référence et expliquer les différences d’ordre liées aux scores proches. | À exécuter. |
+| Unitaire | Identifiants, profil incompatible, vecteur nul ou non fini, dimension erronée. | Validation explicite et IDs stables au rejeu. |
+| Intégration | Deux imports identiques, puis arrêt et relance avec le même volume. | Mêmes compteurs, mêmes points, aucun réencodage pour la recherche. |
+| Intégration | Échec entre les deux écritures, annulation, mise à jour concurrente. | Une seule révision cohérente visible ou conflit explicite. |
+| Fonctionnel | Document sans image, révision remplacée, suppression répétée. | Branche texte disponible, révision obsolète exclue et suppression idempotente. |
+| Régression | Top-k exact sur des vecteurs contrôlés, puis reproduction sur des documents fournis. | Résultats attendus vérifiables dans chaque branche. La pertinence réelle est évaluée sur un corpus autorisé. |
+| Sécurité locale | Délais bornés, échec de connexion, référence hors du stockage prévu. | Erreur explicite, aucun état partiel et paramètres sensibles hors de Git. |
+
+Toutes les vérifications applicatives du tableau restent à exécuter après approbation.
 
 ## I. Démonstration
 
-### Point de départ reproductible
+Depuis la racine, `pwd`, `git rev-parse --show-toplevel`, `git status` et `git ls-tree -r 1578dfe --name-only` reproduisent l’inventaire. La dernière commande liste `LICENSE` et `README.md`.
 
-Depuis la racine du dépôt, ces commandes identifient le checkout et relisent la page 5 du manuel si la copie locale et Poppler sont disponibles.
-
-```powershell
-git ls-files
-git log -1 --oneline
-$manual = '../tpIAGEN/MaintiDoc_SAN/MaintiDoc_SAN/Manuel_Maintenance_SAN_Projet_Integrateur.pdf'
-pdfinfo $manual
-pdftotext -layout -f 5 -l 5 $manual -
-ollama list
-```
-
-Le manuel décrit trois états orange dans le tableau de la page 5. La question est volontairement ambiguë. La réponse attendue cite la page 5 et demande le code d’alarme associé.
-
-Depuis la racine, avec l’environnement du laboratoire déjà présent, l’entrée interactive historique est la suivante.
-
-```powershell
-$lab = Get-ChildItem ../lab1_Bousmah -Directory -Filter 'lab_HANFAOUI*' | Select-Object -First 1
-$python = Join-Path $lab.FullName '.venv/Scripts/python.exe'
-& $python -m streamlit run '../tpIAGEN/MaintiDoc_SAN/MaintiDoc_SAN/app.py'
-```
-
-Dans Streamlit, utiliser le manuel par défaut, conserver la question et la requête visuelle proposées, puis cliquer sur « Indexer et rechercher » et « Générer la réponse avec Qwen3.8:27B ». Ce lancement direct crée le répertoire `data/` dans le dossier du script si nécessaire. L’enquête a utilisé une copie temporaire pour garder la source intacte.
-
-**Résultat du rejeu.** Streamlit a affiché les pages 5, 2 et 1, puis une réponse demandant le code d’alarme, avec deux références de la page 5. Le relevé a été effectué avec les modèles en cache, `HF_HUB_OFFLINE=1` et quatre threads configurés via `OMP_NUM_THREADS` et `MKL_NUM_THREADS`. La génération a utilisé les paramètres par défaut de l’interface.
-
-### Démonstration du stockage à livrer
-
-1. Vérifier la santé de Qdrant, lancer les tests avec `python -m pytest`, puis enregistrer le décompte initial des points et l’empreinte des profils.
-2. Importer le manuel pédagogique et rejouer l’import. Comparer IDs et compteurs. Interroger le voyant orange dans Streamlit et conserver la liste des preuves.
-3. Redémarrer Streamlit et recréer le conteneur avec son volume, puis interroger sans nouvel encodage du manuel. Comparer les preuves et les compteurs.
-4. Charger une variante de test dans le même `doc_id`, comparer la révision et les compteurs, puis supprimer ce document et vérifier la purge des deux collections.
-5. Rechercher le second document à chaque étape pour démontrer que ses points sont restés interrogeables sans reconstruction.
-
-Les commandes propres au service et à l’administration des documents seront renseignées après implémentation. Les résultats attendus sont définis en section H.
+La démonstration prévue utilisera deux documents étiquetés. Indexer deux fois le premier, rechercher dans chaque branche, relancer la base sans recréer son volume, ajouter une révision et retirer le document. Comparer les IDs, les compteurs et les références après chaque étape. Le second document sert de témoin pour les opérations ciblées. Les commandes exactes et la sortie seront consignées dès qu’un point d’entrée exécutable aura été créé.
 
 ## J. Synthèse technique
 
-L’enquête a relié le code de Streamlit, le notebook et le manuel aux comportements observables. La proposition introduit un stockage persistant à deux collections, où une révision de manuel devient visible une fois ses deux branches prêtes. Ce choix donne au ticket 2 un accès commun aux preuves et à leur provenance, avec une comparaison possible contre la recherche actuelle.
+Le travail présent établit la réalité du dépôt et propose un catalogue transactionnel avec deux espaces vectoriels. Il prépare le contrat de provenance et la référence exacte du ticket 2. Pour une présentation, suivre une révision de manuel jusqu’aux deux résultats de recherche, puis montrer le même ID avant et après un redémarrage.
 
-En présentation, partir d’un voyant orange ambigu. Montrer la page et la figure, expliquer comment la question et le visuel produisent deux listes classées, puis montrer qu’une mise à jour du manuel modifie seulement sa révision. Terminer par le test de redémarrage et la vérification des références.
-
-| Question technique | Réponse |
+| Question | Réponse |
 | --- | --- |
-| Pourquoi deux collections ? | Le texte et les images utilisent des encodeurs, des dimensions et des espaces différents. Chaque branche récupère ses candidats avec sa propre configuration. |
-| Pourquoi commencer en recherche exacte ? | Le prototype utilise une recherche exacte. L’exact fournit une référence de régression et, plus tard, un point de comparaison pour mesurer le rappel de HNSW. |
-| Comment prouver l’origine d’une citation ? | Conserver le document, la révision, le SHA-256 du PDF, la page et l’identifiant d’élément. Le contrôle de provenance vérifie cette chaîne. L’évaluation du soutien de l’affirmation relève de la vérification des preuves. |
-| Comment éviter qu’une mise à jour partielle pollue la recherche ? | Chaque recherche filtre sur la révision active. Le registre publie la nouvelle révision après confirmation des points et des fichiers. Les écritures incomplètes restent invisibles et se réconcilient au rejeu. |
-| Que prouve la persistance ? | Après redémarrage de Streamlit et du serveur avec leurs données persistantes, les mêmes points restent accessibles sans recalcul des embeddings du PDF. Un test séparé vérifie la mise à jour et le retrait ciblés. |
-
-Retour à la [feuille de route](README.md).
+| Pourquoi séparer texte et image ? | Les vecteurs peuvent provenir de modèles et d’espaces différents, avec leurs propres dimensions. |
+| Pourquoi pgvector dans cette proposition ? | Les deux branches, le catalogue et le pointeur actif partagent une transaction SQL. |
+| Pourquoi commencer par l’exact ? | Il fournit un classement de référence et permet ensuite de mesurer l’effet d’une approximation. |
+| Que garantit un SHA-256 ? | Il identifie les octets d’une version et aide à détecter un rejeu. La source logique et le profil restent nécessaires. |
+| Comment vérifier la persistance ? | Refaire la même recherche après un redémarrage avec le stockage d’origine et vérifier les IDs sans réencoder le corpus. |
