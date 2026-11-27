@@ -1,9 +1,11 @@
 """Command-line entry points for the first storage milestone."""
 
 from argparse import ArgumentParser
+from contextlib import redirect_stdout
 from dataclasses import asdict
 import json
 from pathlib import Path
+import sys
 
 from psycopg import Error
 
@@ -43,7 +45,12 @@ def main() -> None:
                 migrate(conn)
                 result = {"status": "schema_ready"}
             elif args.command == "ingest":
-                result = asdict(ingest_pdf(conn, args.pdf, args.source, text, image))
+                with redirect_stdout(sys.stderr):
+                    publication = ingest_pdf(conn, args.pdf, args.source, text, image)
+                result = {
+                    "embedding_type": "synthetic_fixture",
+                    **asdict(publication),
+                }
             elif args.command == "revisions":
                 result = list_revisions(conn, args.source)
             elif args.command == "delete":

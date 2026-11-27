@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 770 352" role="img" aria-labelledby="title desc">
+<title id="title">Latences médianes mesurées</title><desc id="desc">15 cycles • 3 PDF synthétiques • pgvector exact</desc>
+<rect width="100%" height="100%" rx="12" fill="#f4f7fb"/>
+<g fill="#14263d" font-family="system-ui, sans-serif">
+<text x="28" y="40" font-size="23" font-weight="700">Latences médianes mesurées</text>
+<text x="28" y="67" font-size="15">15 cycles • 3 PDF synthétiques • pgvector exact</text>
+<text x="28" y="111" font-size="15">Extraction PDF</text>
+<rect x="239" y="92" width="210.46" height="25" rx="4" fill="#29638d"/>
+<text x="460.46" y="111" font-size="15">16 ms</text>
+<text x="28" y="154" font-size="15">Publication SQL</text>
+<rect x="239" y="135" width="375.00" height="25" rx="4" fill="#29638d"/>
+<text x="625.00" y="154" font-size="15">28.4 ms</text>
+<text x="28" y="197" font-size="15">Recherche texte</text>
+<rect x="239" y="178" width="23.75" height="25" rx="4" fill="#29638d"/>
+<text x="273.75" y="197" font-size="15">1.8 ms</text>
+<text x="28" y="240" font-size="15">Recherche image</text>
+<rect x="239" y="221" width="17.12" height="25" rx="4" fill="#29638d"/>
+<text x="267.12" y="240" font-size="15">1.3 ms</text>
+<text x="28" y="283" font-size="15">Import déjà actif</text>
+<rect x="239" y="264" width="115.47" height="25" rx="4" fill="#29638d"/>
+<text x="365.47" y="283" font-size="15">8.76 ms</text>
+</g></svg>

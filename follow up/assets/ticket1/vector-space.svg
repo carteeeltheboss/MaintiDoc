@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 328" role="img" aria-labelledby="title description">
+  <title id="title">Espace vectoriel et similarité cosinus</title>
+  <desc id="description">Dans le plan, la requête et le candidat A suivent ensemble l’axe horizontal. Le candidat B est décalé de 45 degrés.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="context-stroke"/></marker>
+  </defs>
+  <rect width="680" height="328" rx="14" fill="#f4f7fb"/>
+  <g fill="#14263d" font-family="system-ui, sans-serif">
+    <text x="26" y="39" font-size="23" font-weight="700">L’angle détermine le score</text>
+    <text x="26" y="66" font-size="15">Exemple illustratif en deux dimensions</text>
+    <g stroke="#8a9ab0" stroke-width="1.5" marker-end="url(#arrow)">
+      <line x1="85" y1="263" x2="367" y2="263"/>
+      <line x1="85" y1="263" x2="85" y2="91"/>
+    </g>
+    <g stroke-width="4" marker-end="url(#arrow)">
+      <line x1="85" y1="261" x2="321" y2="261" stroke="#2b608e"/>
+      <line x1="85" y1="265" x2="201" y2="265" stroke="#29816d"/>
+      <line x1="85" y1="263" x2="203" y2="145" stroke="#b8662d"/>
+    </g>
+    <path d="M149,263 A64,64 0 0 0 130,218" fill="none" stroke="#b8662d" stroke-width="2"/>
+    <text x="155" y="242" font-size="14">45°</text>
+    <text x="207" y="137" font-size="15">b = (1, 1)</text>
+    <text x="170" y="296" font-size="15">q = (1, 0)</text>
+    <text x="277" y="296" font-size="15">a = (2, 0)</text>
+    <text x="388" y="126" font-size="17" font-weight="700">Cosinus</text>
+    <text x="388" y="158" font-size="16">q et a · 0° → 1</text>
+    <text x="388" y="190" font-size="16">q et b · 45° → 0,707</text>
+    <text x="388" y="232" font-size="15">La norme change la longueur.</text>
+    <text x="388" y="254" font-size="15">Le cosinus compare la direction.</text>
+  </g>
+</svg>

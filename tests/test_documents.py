@@ -1,6 +1,10 @@
+import json
 import os
 import subprocess
+import sys
+from pathlib import Path
 
+import pymupdf
 import pytest
 from psycopg import OperationalError, sql
 from psycopg.errors import RaiseException
@@ -8,10 +12,11 @@ from psycopg.errors import RaiseException
 from maintidoc.db import connect
 from maintidoc.documents import RevisionConflict, delete_document, ingest_pdf, list_revisions
 from maintidoc.embeddings import FixtureImageEmbedder, FixtureTextEmbedder
+from maintidoc.pdf import SYNTHETIC_MARKER
 from maintidoc.vectors import search_vectors
-from test_pdf import CORPUS
 
 pytestmark = pytest.mark.integration
+CORPUS = Path(__file__).resolve().parents[1] / "corpus" / "synthetic"
 TEXT, IMAGE = FixtureTextEmbedder(), FixtureImageEmbedder()
 
 
@@ -116,6 +121,49 @@ def test_interrupted_database_session_rolls_back_and_can_retry(database):
     observer.execute("DROP TRIGGER disconnect_writer ON image_embeddings")
     observer.commit()
     assert publish(observer, "pompe-axi-r2.pdf", "pompe").status == "updated"
+
+
+def test_text_only_pdf_and_fixture_guard(database, tmp_path):
+    conn, _ = database
+    source = tmp_path / "text-only.pdf"
+    with pymupdf.open() as pdf:
+        pdf.new_page().insert_text((50, 50), "Fixture - only text")
+        pdf.save(source)
+        with pytest.raises(ValueError, match="restricted"):
+            ingest_pdf(conn, source, "text-only", TEXT, IMAGE)
+        pdf.set_metadata({"keywords": SYNTHETIC_MARKER})
+        pdf.save(source)
+    revision = ingest_pdf(conn, source, "text-only", TEXT, IMAGE).revision_id
+    assert _active_ids(conn) == [{revision}, set()]
+
+
+def test_cli_exercises_both_branches_and_preserves_json_output(database):
+    conn, _ = database
+    schema = conn.execute("SELECT current_schema() AS name").fetchone()["name"]
+    conn.commit()
+    env = dict(os.environ, PGOPTIONS=f"-c search_path={schema},public")
+
+    def run(*args):
+        result = subprocess.run(
+            [sys.executable, "-m", "maintidoc", *args], env=env, check=True,
+            capture_output=True, text=True, timeout=20,
+        )
+        return json.loads(result.stdout)
+
+    source = ("--source", "demo")
+    first = run("ingest", str(CORPUS / "pompe-axi-r1.pdf"), *source, "--fixture-vectors")
+    assert first["status"] == "created" and first["embedding_type"] == "synthetic_fixture"
+    replay = run("ingest", str(CORPUS / "pompe-axi-r1.pdf"), *source, "--fixture-vectors")
+    assert replay["status"] == "duplicate"
+    table = run("search", "text", *source, "--kind", "table", "--vector", "1", "0", "0", "0")["hits"][0]
+    figure = run("search", "image", *source, "--vector", "1", "0", "0", "0", "0", "0")["hits"][0]
+    assert table["revision_id"] == figure["revision_id"] == first["revision_id"]
+    assert table["synthetic"] and figure["synthetic"] and "PX-11" in table["text_content"]
+    second = run("ingest", str(CORPUS / "pompe-axi-r2.pdf"), *source, "--fixture-vectors")
+    assert second["status"] == "updated" and first["document_id"] == second["document_id"]
+    assert sorted(row["active"] for row in run("revisions", *source)) == [False, True]
+    assert run("delete", *source)["deleted"]
+    assert run("search", "text", *source, "--vector", "1", "0", "0", "0")["hits"] == []
 
 
 @pytest.mark.restart

@@ -24,7 +24,11 @@ flowchart LR
     G --> S["Documentation de suivi ajoutée"]
 ```
 
-L’architecture actuelle se limite aux fichiers du dépôt. Les composants ci-dessous décrivent la cible.
+Le diagramme décrit le point de départ. Le ticket 1 a depuis ajouté un paquet Python, trois manuels synthétiques, des migrations SQL, des tests et une base PostgreSQL configurée via Compose.
+
+## État implanté au ticket 1
+
+Le CLI `python -m maintidoc` lit un PDF avec PyMuPDF et publie le document, ses éléments et les vecteurs des deux modalités dans une transaction. Les recherches exactes retournent des résultats par modalité avec leur source, révision, page et identifiant. La base persiste sur un volume Docker. Les essais utilisent des vecteurs déterministes étiquetés et ont vérifié le vrai PostgreSQL, y compris après redémarrage. Les modèles réels et la validation sur des manuels autorisés restent à faire.
 
 ## Architecture cible
 
@@ -53,7 +57,7 @@ L’ingestion prépare les preuves et leur provenance. Le workflow traite ensuit
 | --- | --- | --- |
 | Présentation | Streamlit est une piste issue du besoin. Afficher question, preuves, réponse et brouillon. | À confirmer |
 | Ingestion | Extraire les pages, tableaux et images. PyMuPDF est une piste. OCR ciblé au ticket 2. | À concevoir |
-| Vecteurs | PostgreSQL avec pgvector a été approuvé pour réunir index et catalogue. | Ticket 1 en cours |
+| Vecteurs | PostgreSQL avec pgvector réunit catalogue et recherche exacte. | Implanté, en revue |
 | Retrieval | Recherche dense et visuelle, recherche lexicale selon le corpus, RRF, reranking et sélection de preuves. | Tickets 1 et 2 |
 | Inférence | Client LLM local envisagé via Ollama. Taille du modèle, capacités vision et temps de réponse à mesurer après choix de l’environnement. | À confirmer |
 | Orchestration | LangGraph porte l’état, les routes, les limites de tentatives et les conditions d’arrêt. | Ticket 3 |
@@ -65,7 +69,7 @@ L’ingestion prépare les preuves et leur provenance. Le workflow traite ensuit
 
 | Ticket | Statut | Dépendance et résultat attendu |
 | --- | --- | --- |
-| [1 · Industrialiser le stockage vectoriel](ticket1.md) | IN PROGRESS | Architecture approuvée. Établir un premier stockage des vecteurs et de leur provenance, avec cycle de vie et validation des deux modalités. |
+| [1 · Industrialiser le stockage vectoriel](ticket1.md) | UNDER REVIEW | Stockage et cycle de vie vérifiés sur corpus synthétique. 20 tests réussis, dont le redémarrage. Validation sémantique et corpus réel en attente. |
 | [2 · Améliorer la recherche multimodale](ticket2.md) | PLANNED | Après validation du ticket 1, mesurer les améliorations de la recherche et des preuves sourcées. |
 | [3 · Ajouter l’orchestration agentique](ticket3.md) | PLANNED | Après validation du ticket 2, rendre le choix de recherche et les relances explicites et bornés. |
 | [4 · Connecter MCP](ticket4.md) | PLANNED | Après validation du ticket 3, consulter les données métier et créer des tickets après approbation. |

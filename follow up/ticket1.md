@@ -4,7 +4,7 @@
 
 | Champ | Contenu |
 | --- | --- |
-| Statut | **IN PROGRESS**. PostgreSQL avec pgvector approuvé. |
+| Statut | **UNDER REVIEW**. Stockage vérifié sur corpus synthétique et vrai PostgreSQL. Modèles réels et corpus autorisé en attente. |
 | Objectif | Établir le premier stockage vectoriel de MaintiDoc, avec une branche texte et une branche image, des références traçables et un cycle de vie durable. |
 | Prérequis | Python, Docker Compose et un corpus synthétique local pour le développement. La validation sur des manuels réels nécessite un corpus autorisé à fournir ultérieurement. |
 | Dépendances | Premier ticket. Les identifiants, preuves et requêtes vectorielles servent au ticket 2. |
@@ -13,7 +13,7 @@
 
 ## B. Définition du problème
 
-`git ls-tree -r 1578dfe --name-only` recense `LICENSE` et `README.md`. Le reste des fichiers suivis au début de la correction est constitué des deux notes du commit `accb61d`. Le dépôt ne contient ni application, ni PDF, ni pipeline, ni modèle, ni index, ni test. Les dimensions, métriques, paramètres de runtime et algorithmes effectivement utilisés sont donc indéterminés. Une trace de bout en bout et des tests de compatibilité avec un prototype nécessiteraient des fichiers vérifiables dans le dépôt.
+`git ls-tree -r 1578dfe --name-only` recense `LICENSE` et `README.md`. Au démarrage, le dépôt ne contenait pas d’application, de manuel, de modèle, d’index ni de test. Le ticket a établi la première référence de fonctionnement. Les résultats observés concernent les trois PDF synthétiques fournis avec l’implémentation.
 
 Le ticket construit une base initiale mesurable à partir de zéro. Le corpus de développement sera synthétique et explicitement étiqueté. Il permet de vérifier l’extraction et le contrat de stockage. La pertinence sur de vrais manuels reste à évaluer lorsque des documents autorisés seront fournis.
 
@@ -50,7 +50,7 @@ La **persistance** conserve les données sur un support durable. Pour PostgreSQL
 
 [Collections Qdrant](https://qdrant.tech/documentation/manage-data/collections/) · [Requêtes hybrides Qdrant](https://qdrant.tech/documentation/hybrid-queries/) · [pgvector](https://github.com/pgvector/pgvector) · [Recherche plein texte PostgreSQL](https://www.postgresql.org/docs/current/textsearch-intro.html)
 
-**Recommandation provisoire.** PostgreSQL avec pgvector permet de gérer la provenance, la déduplication et les deux écritures dans une transaction SQL. Cette propriété répond directement au besoin de mettre à jour un document complet dans un dépôt sans backend existant. Qdrant serait à reconsidérer si un corpus et des charges autorisés démontraient un besoin prioritaire de recherche vectorielle spécialisée. Le plan retient un seul backend. Cette recommandation est une décision de conception, sans benchmark ni versions de dépendances validés.
+**Décision approuvée.** PostgreSQL avec pgvector permet de gérer la provenance, la déduplication et les deux écritures dans une transaction SQL. Cette propriété répond directement au besoin de publier un document complet pour les deux modalités. Qdrant serait à reconsidérer si un corpus et des charges autorisés démontraient un besoin prioritaire de recherche vectorielle spécialisée. Les mesures locales portent uniquement sur le backend retenu.
 
 ## D. Architecture avant et après
 
@@ -74,7 +74,21 @@ flowchart LR
     S --> E["Candidats et provenance"]
 ```
 
-L’ingestion et le stockage sont séparés de l’entrée de recherche. Les points d’interface ou d’intégration se définiront à partir des éléments effectivement livrés ou du scénario de démarrage approuvé.
+L’ingestion et le stockage sont séparés de l’entrée de recherche. Le CLI sert de point d’entrée pour ce ticket. Il retourne les candidats et leurs références, sans appel à un générateur.
+
+```mermaid
+flowchart LR
+    C["Python CLI et Psycopg"] --> PG["Conteneur PostgreSQL 17<br/>Requêtes et transactions MVCC"]
+    PG --> V["Extension pgvector<br/>Type vector et distance cosinus"]
+    PG --> T["Catalogue, pages et pièces binaires"]
+    V --> A["Tables text_embeddings et image_embeddings"]
+    A --> D["Volume local persistant"]
+    T --> D
+    PG --> W["Journal d’écriture WAL"]
+    W --> D
+```
+
+Psycopg parle au serveur sur le port local configuré. PostgreSQL garde plusieurs versions de lignes pour isoler les lectures pendant une écriture. Le WAL décrit les modifications nécessaires à la récupération. pgvector participe aux transactions ordinaires de PostgreSQL et fournit le calcul de distance.
 
 ## E. Flux de données et mécanismes
 
@@ -91,15 +105,29 @@ flowchart LR
     V --> A["Transaction PostgreSQL"]
 ```
 
-L’extraction et l’encodage se font avant la transaction. Celle-ci vérifie à nouveau la version de départ et les contraintes d’unicité avant de publier les deux branches.
+L’extraction et l’encodage se font avant la transaction de publication. Celle-ci vérifie à nouveau la version de départ et les contraintes d’unicité avant de publier les deux branches.
+
+```mermaid
+flowchart LR
+    P["Lire les octets"] --> H["SHA-256 + empreinte du pipeline"]
+    H --> V{"Révision active correspondant à la demande ?"}
+    V -->|Oui| D["Retour duplicate et ID existant"]
+    V -->|Non| O{"Empreinte active pour une autre source ?"}
+    O -->|Oui, source demandée déjà active| C["Conflit explicite"]
+    O -->|Oui, nouveau nom| D
+    O -->|Non| N["Préparer le PDF puis revérifier sous verrou"]
+```
+
+Ce contrôle préliminaire évite d’extraire et d’encoder un doublon. Le second contrôle sous verrou protège la publication contre deux imports concurrents.
 
 ```mermaid
 erDiagram
     DOCUMENT ||--o{ REVISION : possede
-    REVISION ||--o{ TEXT_CHUNK : decrit
-    REVISION ||--o{ IMAGE_CHUNK : decrit
-    EMBEDDING_PROFILE ||--o{ TEXT_CHUNK : encode
-    EMBEDDING_PROFILE ||--o{ IMAGE_CHUNK : encode
+    REVISION ||--o{ CONTENT_ITEM : contient
+    CONTENT_ITEM ||--o| TEXT_EMBEDDING : encode
+    CONTENT_ITEM ||--o| IMAGE_EMBEDDING : encode
+    EMBEDDING_PROFILE ||--o{ TEXT_EMBEDDING : configure
+    EMBEDDING_PROFILE ||--o{ IMAGE_EMBEDDING : configure
     DOCUMENT {
         uuid doc_id PK
         string source_key UK
@@ -110,18 +138,24 @@ erDiagram
         uuid doc_id FK
         string content_sha256
         string pipeline_fingerprint
+        bytea source_pdf
     }
-    TEXT_CHUNK {
-        uuid chunk_id PK
+    CONTENT_ITEM {
+        uuid content_id PK
         uuid revision_id FK
         int page
         string element_key
+        jsonb metadata
     }
-    IMAGE_CHUNK {
-        uuid chunk_id PK
-        uuid revision_id FK
-        int page
-        string asset_ref
+    TEXT_EMBEDDING {
+        uuid content_id PK
+        string profile_id FK
+        vector embedding
+    }
+    IMAGE_EMBEDDING {
+        uuid content_id PK
+        string profile_id FK
+        vector embedding
     }
     EMBEDDING_PROFILE {
         string profile_id PK
@@ -131,7 +165,7 @@ erDiagram
     }
 ```
 
-Ce schéma logique distingue document, révision, éléments retrouvables et profils. Les tables de chunks porteront aussi le vecteur et la provenance utile, dont le repère source, l’ordinal et les coordonnées lorsqu’elles sont disponibles. Les artefacts devront être conservés avec une référence persistante. Le choix entre stockage dans la base pour un petit fixture et fichiers immuables référencés se fera après estimation de leur taille.
+Le schéma logique regroupe les éléments par modalité. Dans le SQL, `content_items` garde les textes et images avec leur repère et leurs coordonnées. Les tables `text_embeddings` et `image_embeddings` relient ces éléments à leur profil. Les PDF et images sont stockés dans des colonnes `bytea` de la base, avec accès par identifiant.
 
 | Identité ou donnée | Règle proposée |
 | --- | --- |
@@ -140,7 +174,7 @@ Ce schéma logique distingue document, révision, éléments retrouvables et pro
 | Chunk ou image | Identifiant déterministe par révision, modalité, élément et ordinal. Il reste identique au rejeu de la même révision. |
 | Profils | Identité des modèles, révision, configuration requête/contenu, dimension, métrique, normalisation. Rejeter les valeurs non finies, les vecteurs nuls pour le cosinus et les dimensions ou profils incompatibles. |
 | Doublons | Réutiliser le document actif pour un contenu identique dans le même corpus ou signaler le conflit de source. Appliquer la contrainte en base pour couvrir les écritures concurrentes. |
-| Index | Deux tables et leurs filtres de révision. Recherche exacte d’abord. Fixer les dimensions dans les migrations après validation des profils. |
+| Index | Deux tables et leurs filtres de révision. La dimension est calculée depuis le vecteur puis vérifiée contre la dimension du profil par clé étrangère. Cette structure accepte de futurs profils sans modifier le schéma. |
 
 ```mermaid
 stateDiagram-v2
@@ -150,11 +184,31 @@ stateDiagram-v2
     Echouee --> Preparee: nouvelle tentative
     Active --> Remplacee: nouvelle révision
     Active --> Retiree: suppression
-    Remplacee --> Purgee: politique de rétention
+    Remplacee --> Active: réactivation explicite par réimport
+    Remplacee --> Purgee: suppression du document
     Retiree --> Purgee: suppression confirmée
 ```
 
-L’ancienne révision reste active jusqu’au commit. La recherche lit un instantané cohérent des deux branches. Le retrait et la suppression des points se font dans une transaction. Toute purge d’artefacts hors base vérifie les références restantes et supporte un rejeu. Le premier incrément spécifiera la rétention et testera le comportement après échec partiel.
+L’ancienne révision reste active jusqu’au commit. Un appel par modalité voit un instantané PostgreSQL. Deux appels peuvent utiliser le même instantané avec une transaction `REPEATABLE READ`, comme dans le test d’intégration. Les révisions remplacées restent dans l’historique. La suppression d’un document retire toutes ses révisions et tous ses éléments par cascade dans une transaction.
+
+```mermaid
+sequenceDiagram
+    participant C as Ingestion Python
+    participant P as PostgreSQL
+    C->>P: BEGIN puis verrou de publication
+    C->>P: Revérifier la source, insérer PDF et éléments
+    C->>P: Insérer les vecteurs texte et image
+    alt Toutes les écritures réussissent
+        C->>P: Mettre à jour le pointeur actif
+        C->>P: COMMIT
+        P-->>C: Nouvelle révision visible
+    else Écriture impossible ou session interrompue
+        C-->>P: ROLLBACK ou fermeture de la session
+        P-->>C: Révision précédente conservée
+    end
+```
+
+Les insertions des deux modalités sont dans la même transaction. Les tests couvrent une erreur SQL déclenchée dans la branche image et une coupure effective de sa connexion.
 
 ```mermaid
 sequenceDiagram
@@ -174,18 +228,28 @@ sequenceDiagram
     R-->>U: Candidats séparés et références
 ```
 
-Une requête renvoie des candidats par modalité. Une absence de résultat se distingue d’une erreur de validation, d’un conflit de version ou d’une indisponibilité de la base. Le ticket 2 ajoute ou améliore ensuite la fusion et la sélection de preuves.
+Une requête renvoie des candidats par modalité. Lors des essais, le CLI prend un vecteur explicite ou une requête encodée par un fixture. Une absence de résultat se distingue d’une erreur de validation, d’un conflit de version ou d’une indisponibilité de la base. Le ticket 2 prendra en charge la fusion et la sélection de preuves.
+
+![Vecteurs et angle de similarité](assets/ticket1/vector-space.svg)
+
+Le tracé montre pourquoi deux longueurs différentes peuvent donner un cosinus identique. Le vecteur à 45° produit un score plus faible. Les coordonnées sont illustratives.
+
+![Calcul exact des deux voisins les plus proches](assets/ticket1/exact-neighbors.svg)
+
+La recherche applique le filtre de profil, calcule le score de chaque candidat restant puis retient les deux premiers. Cet exemple est illustratif.
 
 ## F. Plan de mise en œuvre
 
-| Étape | Action après approbation | Acceptation |
+| Étape | Action | Acceptation |
 | --- | --- | --- |
-| T1.1 — Qualifier les entrées | Confirmer la présence d’un corpus autorisé ou l’utilisation d’un fixture pédagogique. Vérifier tout prototype fourni dans le dépôt. | Périmètre et résultats de référence consignés. Les données synthétiques sont signalées. |
-| T1.2 — Valider la configuration | Vérifier moteur, version de l’extension, client et support de stockage. Choisir les profils selon l’environnement autorisé. | Versions reproductibles, dimensions effectivement produites et limites documentées. |
-| T1.3 — Mettre en place le stockage | Définir les migrations, les deux tables et les identifiants. | Initialisation rejouable et rejet des schémas ou profils incompatibles. |
-| T1.4 — Ajouter le cycle de vie | Ingestion idempotente, mise à jour et suppression ciblées, contraintes concurrentes. | Échec partiel sans état publié, doublon sans points supplémentaires, autre document préservé. |
-| T1.5 — Intégrer et vérifier la recherche | Rechercher dans chaque modalité et retourner la provenance. Si un point d’entrée est fourni, intégrer derrière ce point et rejouer son comportement. | Candidats déterministes sur le fixture, références vérifiables, distinction entre absence de résultat et panne. |
-| T1.6 — Démontrer et faire relire | Redémarrage, tests fonctionnels et revue indépendante de la réalisation. | Les preuves et résultats réels sont consignés. Les écarts et limites sont expliqués. |
+| T1.1 · Fondation | Verrouiller le runtime et démarrer Compose. | PostgreSQL et pgvector accessibles depuis Python. |
+| T1.2 · Schéma | Versionner les tables et contraintes. | Migrations rejouables et association contrôlée des profils. |
+| T1.3 · Extraction | Produire et lire les PDF synthétiques. | Propriété synthétique, coordonnées, checksum et repères vérifiés. |
+| T1.4 · Embeddings | Définir les contrats texte et image, comparer les candidats. | Dimensions stables en fixture, ressources réelles documentées et téléchargement soumis à accord. |
+| T1.5 · Stockage et recherche | Insérer, filtrer et calculer le top-k exact. | Scores et filtrage comparés à des résultats numériques connus. |
+| T1.6 · Cycle de vie | Mettre à jour et retirer des documents. | Cohérence, rejeu et rollback éprouvés sur la base. |
+| T1.7 · Tests | Interrompre une écriture et redémarrer le serveur. | Les mêmes IDs restent lisibles pour les deux branches après redémarrage. |
+| T1.8 · Mesures et revue | Mesurer et rejouer le CLI. | Mesures locales, graphiques et résultats réels consignés. |
 
 ## G. Documentation d’implémentation
 
@@ -200,7 +264,7 @@ Une requête renvoie des candidats par modalité. Une absence de résultat se di
 | T1.5 · Recherche | Insertion et cosinus exact par modalité, filtres et dimensions. | Vérifié |
 | T1.6 · Cycle de vie | Déduplication, révisions, retrait, rollback et nouvelle tentative. | Vérifié |
 | T1.7 · Tests | Suite de tests PostgreSQL et persistance après redémarrage. | Vérifié |
-| T1.8 · Mesures et revue | Mesures locales, démonstration et revue indépendante de la mise en œuvre. | À faire |
+| T1.8 · Mesures et revue | Mesures locales, démonstration et revue séparée de la mise en œuvre. | Vérifié |
 
 ### T1.1 · Structure et configuration
 
@@ -283,9 +347,9 @@ Un véritable encodeur multimodal projette images et descriptions dans un espace
 | Multilingual E5-small | 384, passage et requête multilingues. Moyenne des tokens non masqués puis normalisation. | 471 Mo | Exige préfixes `query:` et `passage:`, entrée tronquée à 512 tokens. |
 | all-MiniLM-L6-v2 | 384, similarité de phrases. | 91 Mo | Principalement anglais, moins adapté à un corpus français. |
 | CLIP ViT-B/32 | 512, deux encodeurs projetés dans un espace image-texte partagé. | 605 Mo | Les descriptions anglaises sont à privilégier lors des premiers essais. Les détails fins d’un schéma demandent une validation dédiée. |
-| SigLIP 2 base | Alternative image-texte multilingue pour une évaluation ultérieure. | 1,5 Go | Plus lourd avant même le moteur d’inférence. |
+| SigLIP 2 base | 768, alternative image-texte multilingue pour une évaluation ultérieure. | 1,5 Go | Plus lourd avant même le moteur d’inférence. |
 
-E5-small et CLIP ViT-B/32 sont proposés pour un premier essai. Estimation, hors mesures, de 3 à 5 Gio de RAM libre pour les deux en mode CPU et de 4 Gio sur disque avec l’environnement. Le mode CPU n’exige pas de VRAM. Une variante GPU demanderait un budget de plusieurs Gio pour les poids et les intermédiaires. Les interfaces restent utilisables sans installer de moteur d’inférence. Les fixtures sont versionnés, de dimensions 4 et 6. Résultat cumulé **11 passed**. [E5-small et sa configuration](https://huggingface.co/intfloat/multilingual-e5-small) · [Poids E5](https://huggingface.co/intfloat/multilingual-e5-small/blob/main/model.safetensors) · [MiniLM](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/blob/main/model.safetensors) · [Configuration CLIP](https://huggingface.co/sentence-transformers/clip-ViT-B-32/blob/main/0_CLIPModel/config.json) · [Poids CLIP](https://huggingface.co/sentence-transformers/clip-ViT-B-32/blob/main/0_CLIPModel/model.safetensors) · [Poids SigLIP 2](https://huggingface.co/google/siglip2-base-patch16-224/blob/main/model.safetensors)
+E5-small et CLIP ViT-B/32 sont proposés pour un premier essai. Estimation, hors mesures, de 3 à 5 Gio de RAM libre pour les deux en mode CPU et de 4 Gio sur disque avec l’environnement. Le mode CPU n’exige pas de VRAM. Une variante GPU demanderait un budget de plusieurs Gio pour les poids et les intermédiaires. Les interfaces restent utilisables sans installer de moteur d’inférence. Les fixtures sont versionnés, de dimensions 4 et 6. Résultat cumulé **11 passed**. [E5-small et sa configuration](https://huggingface.co/intfloat/multilingual-e5-small) · [Poids E5](https://huggingface.co/intfloat/multilingual-e5-small/blob/main/model.safetensors) · [MiniLM](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/blob/main/model.safetensors) · [Configuration CLIP](https://huggingface.co/sentence-transformers/clip-ViT-B-32/blob/main/0_CLIPModel/config.json) · [Poids CLIP](https://huggingface.co/sentence-transformers/clip-ViT-B-32/blob/main/0_CLIPModel/model.safetensors) · [Configuration SigLIP 2](https://huggingface.co/docs/transformers/en/model_doc/siglip2) · [Poids SigLIP 2](https://huggingface.co/google/siglip2-base-patch16-224/blob/main/model.safetensors)
 
 ### T1.5 · Recherche exacte
 
@@ -313,30 +377,67 @@ Remove-Item Env:MAINTIDOC_TEST_RESTART
 
 Le test de redémarrage compare `pg_postmaster_start_time()` avant et après le redémarrage effectif du conteneur, retrouve la même révision dans les deux branches et vérifie que le rejeu est détecté comme doublon. Le dernier essai complet du jalon a donné **17 passed en 5,06 s**. La suite ordinaire omet ce redémarrage tant que la variable n’est pas activée.
 
+### T1.8 · Mesures et revue
+
+`scripts/benchmark_ticket1.py` crée un schéma isolé, mesure 15 cycles sur les trois PDF et supprime le schéma à la fin. L’extraction est chronométrée après la lecture et le SHA-256. La publication inclut les insertions et le commit. Les recherches mesurent l’appel Python et PostgreSQL à chaud. Un doublon mesure lecture, checksum et contrôle en base. L’encodage réel n’a pas été mesuré, les poids n’ayant pas été téléchargés.
+
+| Mesure | Échantillons | Médiane en ms | Min. en ms | Max. en ms |
+| --- | ---: | ---: | ---: | ---: |
+| Extraction PDF | 45 | 15,961 | 14,864 | 75,208 |
+| Publication SQL, vecteurs compris | 45 | 28,439 | 20,366 | 76,097 |
+| Recherche texte exacte | 15 | 1,801 | 0,978 | 4,000 |
+| Recherche image exacte | 15 | 1,298 | 0,487 | 11,503 |
+| Doublon actif | 15 | 8,757 | 6,623 | 33,823 |
+
+![Latences médianes mesurées](assets/ticket1/latencies.svg)
+
+Les barres montrent les médianes. Le corpus et les dimensions de test sont petits. L’essai ne mesure ni la qualité sémantique ni la montée en charge.
+
+![Occupation mesurée dans PostgreSQL](assets/ticket1/storage.svg)
+
+Les six tables occupaient ensemble **552 Kio**, index et TOAST compris, après publication de deux documents et trois révisions. Elles contenaient 30 vecteurs texte et 3 vecteurs image, dont les versions historiques. Cette mesure exclut le WAL et la taille de l’image Docker.
+
+La revue a comparé le débit du CLI à son contrat JSON, les contraintes SQL au schéma et les observations aux critères. Un message de PyMuPDF arrivait sur la sortie JSON lors du premier import. Le CLI le redirige désormais vers la sortie d’erreur. La migration `002_revision_profile_modalities.sql` empêche d’associer un profil de la mauvaise modalité même lorsqu’une branche ne contient aucune image. Les régressions correspondantes et le redémarrage ont été rejoués.
+
 ## H. Tests et validation
 
-L’investigation a vérifié le répertoire courant, la racine Git, l’état du travail et l’arbre initial. Aucun test applicatif n’est disponible dans le dépôt. Les mesures et résultats de la première note sont retirés de la référence.
+La dernière suite complète a donné **20 passed en 9,35 s** avec le redémarrage activé. Les tests utilisent le PostgreSQL du projet, sauf les tests unitaires de PDF et de validation de vecteurs. Toutes les preuves applicatives sont issues du corpus synthétique.
 
-| Type | Scénario | Résultat attendu |
+| Type | Scénario rejoué | Résultat observé |
 | --- | --- | --- |
-| Unitaire | Identifiants, profil incompatible, vecteur nul ou non fini, dimension erronée. | Validation explicite et IDs stables au rejeu. |
-| Intégration | Deux imports identiques, puis arrêt et relance avec le même volume. | Mêmes compteurs, mêmes points, aucun réencodage pour la recherche. |
-| Intégration | Échec entre les deux écritures, annulation, mise à jour concurrente. | Une seule révision cohérente visible ou conflit explicite. |
-| Fonctionnel | Document sans image, révision remplacée, suppression répétée. | Branche texte disponible, révision obsolète exclue et suppression idempotente. |
-| Régression | Top-k exact sur des vecteurs contrôlés, puis reproduction sur des documents fournis. | Résultats attendus vérifiables dans chaque branche. La pertinence réelle est évaluée sur un corpus autorisé. |
-| Sécurité locale | Délais bornés, échec de connexion, référence hors du stockage prévu. | Erreur explicite, aucun état partiel et paramètres sensibles hors de Git. |
+| Unitaire | Extraction native, profil incompatible, vecteur nul ou non fini, dimension erronée. | Métadonnées attendues, vecteurs invalides rejetés et IDs stables au rejeu. |
+| Intégration | Migrations et démarrage, doublon, redémarrage du serveur. | Extension accessible, migrations stables et mêmes révisions visibles après redémarrage. |
+| Intégration | Échec image, connexion terminée pendant l’écriture, lecteur concurrent. | Aucun état partiel. Le même instantané conserve la cohérence texte et image. |
+| Fonctionnel | PDF sans image, révision remplacée, suppression répétée. | Recherche texte disponible, nouvelle révision seule visible, suppression idempotente. |
+| Régression | Top-k exact et CLI sur le fixture. | Score attendu, JSON valide et références traçables. |
+| Sécurité locale | Mauvais profil, PDF non marqué présenté au mode fixture, mot de passe local. | Refus explicites. Port limité à loopback et secrets exclus de Git. |
 
-Toutes les vérifications applicatives du tableau restent à exécuter après approbation.
+Limites. La sortie du CLI ne mesure pas la pertinence en langue naturelle. Les adaptateurs et poids des modèles réels, l’évaluation sur manuels autorisés et la performance sur un corpus de taille réelle restent à valider. Le test de concurrence couvre le lecteur pendant une publication. Le verrou d’écriture est global pour cette base locale et son coût à plusieurs auteurs reste à mesurer.
 
 ## I. Démonstration
 
 Depuis la racine, `pwd`, `git rev-parse --show-toplevel`, `git status` et `git ls-tree -r 1578dfe --name-only` reproduisent l’inventaire. La dernière commande liste `LICENSE` et `README.md`.
 
-La démonstration prévue utilisera deux documents étiquetés. Indexer deux fois le premier, rechercher dans chaque branche, relancer la base sans recréer son volume, ajouter une révision et retirer le document. Comparer les IDs, les compteurs et les références après chaque étape. Le second document sert de témoin pour les opérations ciblées. Les commandes exactes et la sortie seront consignées dès qu’un point d’entrée exécutable aura été créé.
+Une fois Compose prêt, utiliser ces commandes depuis la racine. Ajouter `--offline` à `uv run` si les dépendances sont déjà en cache. La dernière commande retire uniquement le document de démonstration et toutes ses révisions.
+
+```powershell
+uv run --locked --env-file .env python -m maintidoc migrate
+uv run --locked --env-file .env python -m maintidoc ingest corpus/synthetic/pompe-axi-r1.pdf --source pompe-demo --fixture-vectors
+uv run --locked --env-file .env python -m maintidoc ingest corpus/synthetic/pompe-axi-r1.pdf --source pompe-demo --fixture-vectors
+uv run --locked --env-file .env python -m maintidoc search text --source pompe-demo --kind table --vector 1 0 0 0
+uv run --locked --env-file .env python -m maintidoc search image --source pompe-demo --vector 1 0 0 0 0 0
+uv run --locked --env-file .env python -m maintidoc ingest corpus/synthetic/pompe-axi-r2.pdf --source pompe-demo --fixture-vectors
+uv run --locked --env-file .env python -m maintidoc revisions --source pompe-demo
+uv run --locked --env-file .env python -m maintidoc delete --source pompe-demo
+```
+
+Le test CLI a observé `created`, puis `duplicate` avec le même document, le tableau `PX-11` et une figure appartenant à la même révision, puis `updated` avec le même `doc_id` et une nouvelle révision. Après suppression, la recherche a renvoyé une liste vide. La persistance au redémarrage est testée séparément en section G.
+
+Pour reproduire les mesures, lancer `uv run --locked --env-file .env python scripts/benchmark_ticket1.py`. Ajouter `--charts` pour régénérer les deux graphiques avec les mesures de la nouvelle exécution.
 
 ## J. Synthèse technique
 
-Le travail présent établit la réalité du dépôt et propose un catalogue transactionnel avec deux espaces vectoriels. Il prépare le contrat de provenance et la référence exacte du ticket 2. Pour une présentation, suivre une révision de manuel jusqu’aux deux résultats de recherche, puis montrer le même ID avant et après un redémarrage.
+Le ticket a mis en place un catalogue transactionnel et deux espaces vectoriels. Il fournit un contrat de provenance et une recherche exacte de référence pour le ticket 2. Pour une présentation, suivre une révision de manuel jusqu’aux deux résultats de recherche, puis montrer le même ID avant et après un redémarrage.
 
 | Question | Réponse |
 | --- | --- |
