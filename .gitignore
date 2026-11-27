@@ -2,6 +2,7 @@
 .venv/
 .uv-cache/
 .pytest_cache/
+.maintidoc-pytest-tmp/
 __pycache__/
 *.py[cod]
 *.egg-info/

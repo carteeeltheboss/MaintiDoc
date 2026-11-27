@@ -199,7 +199,7 @@ Une requête renvoie des candidats par modalité. Une absence de résultat se di
 | T1.4 · Embeddings | Interfaces et tests déterministes. Approbation préalable pour les téléchargements substantiels. | Interfaces vérifiées. Téléchargement reporté |
 | T1.5 · Recherche | Insertion et cosinus exact par modalité, filtres et dimensions. | Vérifié |
 | T1.6 · Cycle de vie | Déduplication, révisions, retrait, rollback et nouvelle tentative. | Vérifié |
-| T1.7 · Tests | Suite de tests PostgreSQL et persistance après redémarrage. | À faire |
+| T1.7 · Tests | Suite de tests PostgreSQL et persistance après redémarrage. | Vérifié |
 | T1.8 · Mesures et revue | Mesures locales, démonstration et revue indépendante de la mise en œuvre. | À faire |
 
 ### T1.1 · Structure et configuration
@@ -300,6 +300,18 @@ Pour `q=(1,0)`, le test PostgreSQL a classé `(3,0)` à 1 devant `(1,1)` à envi
 L’extraction et l’encodage précèdent la transaction. Le verrou transactionnel sérialise les courtes publications et suppressions locales. La transaction vérifie le propriétaire de l’empreinte et la révision courante avant d’écrire le PDF, les chunks et les deux branches. Le dernier ordre SQL change la révision active. La suppression met fin à l’ensemble des révisions de cette source par cascade. Un échec de la branche image a été provoqué dans PostgreSQL après les insertions texte. La révision précédente et ses vecteurs sont restés actifs et la tentative suivante a réussi. Le résultat cumulé est **14 passed**.
 
 Le point d’entrée `python -m maintidoc` offre `migrate`, `ingest`, `revisions`, `search` et `delete`. L’utilisation des vecteurs de test doit être explicite à l’import et les PDF doivent porter le marqueur synthétique. Le code d’ingestion accepte des fournisseurs externes conformes aux deux contrats. Suite à la contrainte de connexion, le téléchargement et la validation des modèles réels sont reportés.
+
+### T1.7 · Intégration et persistance
+
+Chaque test de stockage crée un schéma PostgreSQL isolé, applique la migration et détruit uniquement ce schéma à la fin. Les fichiers temporaires pytest sont configurés dans `.maintidoc-pytest-tmp/`, ignoré par Git. Dans le test à deux connexions, un lecteur fixe un instantané `REPEATABLE READ`, puis un autre client publie une révision entre les recherches texte et image. Le lecteur voit l’ancienne révision dans les deux branches, puis la nouvelle après ouverture d’un nouvel instantané. Une autre épreuve termine la session d’écriture pendant l’insertion image. La transaction disparaît et le rejeu aboutit.
+
+```powershell
+$env:MAINTIDOC_TEST_RESTART = '1'
+uv run --locked --offline --env-file .env pytest -q
+Remove-Item Env:MAINTIDOC_TEST_RESTART
+```
+
+Le test de redémarrage compare `pg_postmaster_start_time()` avant et après le redémarrage effectif du conteneur, retrouve la même révision dans les deux branches et vérifie que le rejeu est détecté comme doublon. Le dernier essai complet du jalon a donné **17 passed en 5,06 s**. La suite ordinaire omet ce redémarrage tant que la variable n’est pas activée.
 
 ## H. Tests et validation
 

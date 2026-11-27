@@ -20,6 +20,6 @@ def database():
             migrate(conn)
             yield conn, schema
         finally:
-            conn.rollback()
-            conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(schema))
-            conn.commit()
+            conn.close()
+            with connect() as cleanup:
+                cleanup.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(schema))

@@ -23,4 +23,8 @@ maintidoc = ["migrations/*.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["integration: requires a running PostgreSQL with pgvector"]
+addopts = ["--basetemp=.maintidoc-pytest-tmp"]
+markers = [
+    "integration: requires a running PostgreSQL with pgvector",
+    "restart: restarts the project Docker Compose database",
+]

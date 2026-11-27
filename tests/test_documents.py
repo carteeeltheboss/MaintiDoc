@@ -1,6 +1,11 @@
+import os
+import subprocess
+
 import pytest
+from psycopg import OperationalError, sql
 from psycopg.errors import RaiseException
 
+from maintidoc.db import connect
 from maintidoc.documents import RevisionConflict, delete_document, ingest_pdf, list_revisions
 from maintidoc.embeddings import FixtureImageEmbedder, FixtureTextEmbedder
 from maintidoc.vectors import search_vectors
@@ -62,3 +67,73 @@ def test_publication_rolls_back_and_retries_after_image_failure(database):
     conn.execute("DROP TRIGGER fail_image ON image_embeddings")
     conn.commit()
     assert publish(conn, "pompe-axi-r2.pdf", "pompe").status == "updated"
+
+
+def _select_schema(conn, schema):
+    conn.execute(sql.SQL("SET search_path TO {}, public").format(schema))
+    conn.commit()
+
+
+def _active_ids(conn):
+    text = search_vectors(conn, TEXT.profile, [1, 0, 0, 0])
+    images = search_vectors(conn, IMAGE.profile, [1, 0, 0, 0, 0, 0])
+    return [{row["revision_id"] for row in branch} for branch in (text, images)]
+
+
+def test_concurrent_reader_sees_one_revision_for_both_branches(database):
+    writer, schema = database
+    first = publish(writer, "pompe-axi-r1.pdf", "pompe")
+    with connect() as reader:
+        _select_schema(reader, schema)
+        with reader.transaction():
+            reader.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            assert _active_ids(reader) == [{first.revision_id}, {first.revision_id}]
+            second = publish(writer, "pompe-axi-r2.pdf", "pompe")
+            assert _active_ids(reader) == [{first.revision_id}, {first.revision_id}]
+        assert _active_ids(reader) == [{second.revision_id}, {second.revision_id}]
+
+
+def test_interrupted_database_session_rolls_back_and_can_retry(database):
+    observer, schema = database
+    first = publish(observer, "pompe-axi-r1.pdf", "pompe")
+    observer.execute("""
+        CREATE FUNCTION disconnect_writer() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            PERFORM pg_terminate_backend(pg_backend_pid());
+            PERFORM pg_sleep(0.05);
+            RAISE EXCEPTION 'test: connection termination did not take effect';
+        END;
+        $$;
+        CREATE TRIGGER disconnect_writer BEFORE INSERT ON image_embeddings
+        FOR EACH ROW EXECUTE FUNCTION disconnect_writer();
+    """)
+    observer.commit()
+    with pytest.raises(OperationalError), connect() as writer:
+        _select_schema(writer, schema)
+        publish(writer, "pompe-axi-r2.pdf", "pompe")
+    assert _active_ids(observer) == [{first.revision_id}, {first.revision_id}]
+    assert len(list_revisions(observer)) == 1
+    observer.execute("DROP TRIGGER disconnect_writer ON image_embeddings")
+    observer.commit()
+    assert publish(observer, "pompe-axi-r2.pdf", "pompe").status == "updated"
+
+
+@pytest.mark.restart
+@pytest.mark.skipif(os.getenv("MAINTIDOC_TEST_RESTART") != "1", reason="explicit Compose restart opt-in")
+def test_persistence_after_docker_compose_restart(database):
+    conn, schema = database
+    first = publish(conn, "pompe-axi-r1.pdf", "pompe")
+    before = conn.execute("SELECT pg_postmaster_start_time() AS started").fetchone()["started"]
+    conn.close()
+    root = CORPUS.parents[1]
+    subprocess.run(["docker", "compose", "restart", "db"], check=True, cwd=root, timeout=60)
+    subprocess.run(
+        ["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "30"],
+        check=True, cwd=root, timeout=60,
+    )
+    with connect() as restarted:
+        _select_schema(restarted, schema)
+        after = restarted.execute("SELECT pg_postmaster_start_time() AS started").fetchone()["started"]
+        assert after > before
+        assert _active_ids(restarted) == [{first.revision_id}, {first.revision_id}]
+        assert publish(restarted, "pompe-axi-r1.pdf", "pompe").status == "duplicate"
