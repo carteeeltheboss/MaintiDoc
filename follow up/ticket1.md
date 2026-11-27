@@ -196,7 +196,7 @@ Une requête renvoie des candidats par modalité. Une absence de résultat se di
 | T1.1 · Fondation | Installation verrouillée, configuration Compose, connexion PostgreSQL et extension disponible. | Vérifié |
 | T1.2 · Schéma | Migration SQL rejouable et deux tables vectorielles vérifiées sur la base. | Vérifié |
 | T1.3 · Ingestion | PDF synthétiques extractibles, validation, références et repères stables. | Vérifié |
-| T1.4 · Embeddings | Interfaces et tests déterministes. Approbation préalable pour les téléchargements substantiels. | À faire |
+| T1.4 · Embeddings | Interfaces et tests déterministes. Approbation préalable pour les téléchargements substantiels. | Interfaces vérifiées. Poids en attente d’accord |
 | T1.5 · Recherche | Insertion et cosine exact par modalité, filtres et dimensions. | À faire |
 | T1.6 · Cycle de vie | Déduplication, révisions, retrait, rollback et reprise. | À faire |
 | T1.7 · Tests | Suite de tests PostgreSQL et persistance après redémarrage. | À faire |
@@ -255,6 +255,37 @@ Exemple de checksum. Le SHA-256 de `abc` commence par `ba7816bf`, celui de `abcd
 Les limites initiales sont 32 Mio d’entrée, 200 pages et 64 Mio d’images extraites. Le pipeline lève une erreur sur les PDF protégés ou sans contenu exploitable. Les figures purement vectorielles, l’OCR et les tableaux complexes demandent un traitement supplémentaire. Des alternatives comme une extraction avec pdfplumber ou une rastérisation de régions seront à évaluer au ticket 2.
 
 Les trois PDF de [corpus/synthetic](../corpus/synthetic/README.md) représentent deux équipements fictifs et trois révisions. Chaque fichier affiche une mention de simulation et porte le marqueur `MAINTIDOC_SYNTHETIC`. `uv run --locked python scripts/build_synthetic_corpus.py` les régénère. Les tests ont confirmé le tableau, l’image, la page, la stabilité des repères, le changement de checksum entre les révisions et le rejet des entrées invalides. Résultat cumulé **5 passed**.
+
+### T1.4 · Contrats d’embeddings et comparaison des modèles
+
+```mermaid
+flowchart LR
+    P["Page ou tableau"] --> T["TextEmbedder.encode_passage"]
+    Q["Question"] --> U["TextEmbedder.encode_query"]
+    T --> V["Profil texte<br/>Validation et normalisation L2"]
+    U --> V
+```
+
+Le backend texte peut distinguer les passages indexés et les requêtes. Les deux vecteurs sont comparables lorsqu’ils suivent le même profil. Un vecteur `[3,4]` a une norme de 5. La normalisation produit `[0,6 ; 0,8]`.
+
+```mermaid
+flowchart LR
+    I["Octets de l’image"] --> E["ImageEmbedder.encode_image"]
+    D["Description du visuel"] --> Q["ImageEmbedder.encode_query"]
+    E --> V["Profil image<br/>Validation et normalisation L2"]
+    Q --> V
+```
+
+Un véritable encodeur multimodal projette images et descriptions dans un espace partagé. Le fixture calcule ses vecteurs à partir des octets ou du texte. Ses scores sont arbitraires et servent exclusivement à vérifier le stockage, les contraintes et le calcul de similarité.
+
+| Modèle candidat | Dimension et usage | Poids approximatifs | Limite principale |
+| --- | --- | --- | --- |
+| Multilingual E5-small | 384, passage et requête multilingues. Moyenne des tokens non masqués puis normalisation. | 471 Mo | Exige préfixes `query:` et `passage:`, entrée tronquée à 512 tokens. |
+| all-MiniLM-L6-v2 | 384, similarité de phrases. | 91 Mo | Principalement anglais, moins adapté à un corpus français. |
+| CLIP ViT-B/32 | 512, deux encodeurs projetés dans un espace image-texte partagé. | 605 Mo | Les descriptions anglaises sont à privilégier lors des premiers essais. Les détails fins d’un schéma demandent une validation dédiée. |
+| SigLIP 2 base | Alternative image-texte multilingue pour une évaluation ultérieure. | 1,5 Go | Plus lourd avant même le moteur d’inférence. |
+
+E5-small et CLIP ViT-B/32 sont proposés pour un premier essai. Estimation, hors mesures, de 3 à 5 Gio de RAM libre pour les deux en mode CPU et de 4 Gio sur disque avec l’environnement. Le mode CPU n’exige pas de VRAM. Une variante GPU demanderait un budget de plusieurs Gio pour les poids et les intermédiaires. Les interfaces restent utilisables sans installer de moteur d’inférence. Les fixtures sont versionnés, de dimensions 4 et 6. Résultat cumulé **11 passed**. [E5-small et sa configuration](https://huggingface.co/intfloat/multilingual-e5-small) · [Poids E5](https://huggingface.co/intfloat/multilingual-e5-small/blob/main/model.safetensors) · [MiniLM](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/blob/main/model.safetensors) · [Configuration CLIP](https://huggingface.co/sentence-transformers/clip-ViT-B-32/blob/main/0_CLIPModel/config.json) · [Poids CLIP](https://huggingface.co/sentence-transformers/clip-ViT-B-32/blob/main/0_CLIPModel/model.safetensors) · [Poids SigLIP 2](https://huggingface.co/google/siglip2-base-patch16-224/blob/main/model.safetensors)
 
 ## H. Tests et validation
 
