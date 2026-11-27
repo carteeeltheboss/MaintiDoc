@@ -1,10 +1,11 @@
 from pathlib import Path
 
 import pytest
+import pymupdf
 
 from maintidoc.local_models import E5Small, checkpoint
 from maintidoc.ocr import OcrSettings, aligned_ocr_table, usable_native
-from maintidoc.pdf import extract_source, read_pdf
+from maintidoc.pdf import SYNTHETIC_MARKER, extract_source, read_pdf
 
 CORPUS = Path(__file__).resolve().parents[1] / "corpus" / "synthetic"
 
@@ -44,3 +45,27 @@ def test_local_checkpoint_and_ocr_fail_without_local_resources(tmp_path):
     (tmp_path / "pytorch_model.bin").write_bytes(b"unsupported")
     with pytest.raises(ValueError, match="pickle"):
         checkpoint(tmp_path)
+
+
+def test_ocr_provider_only_processes_page_without_usable_native_text(tmp_path):
+    class TestOcr:
+        fingerprint, dpi = "fixture-ocr-routing-v1", 180
+
+        def __init__(self):
+            self.pages = []
+
+        def extract_words(self, page, rect):
+            self.pages.append(page.number + 1)
+            return [(20, 30, 60, 42, "SCAN-42", 0, 0, 0)]
+
+    file = tmp_path / "scan.pdf"
+    with pymupdf.open() as doc:
+        doc.set_metadata({"keywords": SYNTHETIC_MARKER})
+        doc.new_page().insert_text((40, 60), "Document de maintenance avec du texte natif.")
+        doc.new_page()
+        doc.save(file)
+    provider = TestOcr()
+    result = extract_source(read_pdf(file), ocr=provider)
+    assert provider.pages == [2]
+    assert any(item.page == 2 and item.text == "SCAN-42" and item.metadata["method"] == "ocr"
+               for item in result.items)

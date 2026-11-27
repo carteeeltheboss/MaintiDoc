@@ -8,7 +8,7 @@ from uuid import UUID, uuid5
 from psycopg.types.json import Jsonb
 
 from .embeddings import ImageEmbedder, TextEmbedder, fingerprint
-from .ocr import OcrSettings
+from .ocr import OcrProvider
 from .pdf import EXTRACTION_VERSION, extract_source, read_pdf
 from .vectors import insert_vector, register_profile
 
@@ -54,7 +54,7 @@ def _duplicate(source_key, pipeline, current, owner):
 
 def ingest_pdf(
     conn, path: Path, source_key: str, text: TextEmbedder, image: ImageEmbedder, *,
-    structured: bool = False, ocr: OcrSettings | None = None,
+    structured: bool = False, ocr: OcrProvider | None = None,
 ) -> IngestResult:
     source_key = source_key.strip()
     if not 1 <= len(source_key) <= 200:

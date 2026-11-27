@@ -15,9 +15,8 @@ from psycopg import sql
 from benchmark_ticket1 import write_chart
 from maintidoc.db import connect, migrate
 from maintidoc.documents import ingest_pdf
-from maintidoc.embeddings import FixtureImageEmbedder, FixtureTextEmbedder
-from maintidoc.local_models import E5Small, MmarcoReranker, MultilingualClip
 from maintidoc.pdf import extract_source, read_pdf
+from maintidoc.providers import ProviderConfig
 from maintidoc.retrieval import retrieve
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,6 +42,8 @@ def scores(groups, keys, k: int) -> dict:
     idcg = sum((2 ** grade - 1) / log2(rank + 1) for rank, grade in enumerate(ideal, 1))
     return {
         "recall": len(seen) / len(groups),
+        **{f"recall_at_{n}": len({mapping[key] for key in keys[:n] if key in mapping}) / len(groups)
+           for n in (1, 3, 5)},
         "rr": 1 / first if first else 0.0,
         "ndcg": dcg / idcg,
     }
@@ -85,7 +86,7 @@ def run(text, image, reranker, variants, cases, k):
                     start = perf_counter()
                     result = retrieve(
                         conn, case["query"], text=text, image=image, mode=mode,
-                        source_key=case.get("source"), synthetic=True, evidence_limit=k,
+                        source_key=case.get("source"), synthetic=True, evidence_limit=max(k, 5),
                         branch_limit=max(10, k), rerank=reranker if name == "hybrid_reranked" else None,
                     )
                     duration = (perf_counter() - start) * 1000
@@ -95,20 +96,34 @@ def run(text, image, reranker, variants, cases, k):
                     records.append({
                         "id": case["id"], "language": case["language"], "tags": case["tags"],
                         "expected": case["expected"], "status": result.status, "keys": keys,
-                        "ms": duration, "scores": scores(case["groups"], keys, k) if case["groups"] else None,
+                        "ms": duration, "phase_ms": result.phase_ms,
+                        "scores": scores(case["groups"], keys, k) if case["groups"] else None,
                     })
                 positives = [record["scores"] for record in records if record["scores"] is not None]
                 negatives = [record for record in records if record["scores"] is None]
                 durations = sorted(record["ms"] for record in records)
+                phases = {name for record in records for name in record["phase_ms"]}
                 results[name] = {
                     "questions": len(records), "positive_questions": len(positives),
                     "recall_at_k": mean(row["recall"] for row in positives),
+                    **{f"recall_at_{n}": mean(row[f"recall_at_{n}"] for row in positives) for n in (1, 3, 5)},
                     "mrr": mean(row["rr"] for row in positives),
                     "ndcg_at_k": mean(row["ndcg"] for row in positives),
+                    "ndcg_at_5": mean(
+                        scores(case["groups"], record["keys"], 5)["ndcg"]
+                        for case, record in zip(
+                            (case for case in cases if mode != "visual" or "image" in case["tags"]),
+                            records, strict=True,
+                        ) if case["groups"]
+                    ),
                     "negative_questions": len(negatives),
                     "correct_negative_outcomes": sum(row["status"] == row["expected"] for row in negatives),
                     "latency_p50_ms": median(durations),
                     "latency_p95_ms": durations[ceil(.95 * len(durations)) - 1],
+                    "phase_median_ms": {
+                        phase: median(row["phase_ms"][phase] for row in records if phase in row["phase_ms"])
+                        for phase in sorted(phases)
+                    },
                     "records": records,
                 }
         finally:
@@ -130,20 +145,18 @@ if __name__ == "__main__":
         parser.error("--k must be between 1 and 100")
     variants = [("lexical", "lexical")]
     if args.models or args.fixture_vectors:
-        variants.extend((mode, mode) for mode in ("dense", "visual", "hybrid"))
-    if args.models:
+        variants.extend((mode, mode) for mode in ("dense", "visual", "hybrid_text", "hybrid"))
         variants.append(("hybrid_reranked", "hybrid"))
     with redirect_stdout(sys.stderr):
         cases = load_cases()
-        if args.models:
-            text = E5Small(args.models / "e5")
-            image = MultilingualClip(args.models / "clip-image", args.models / "clip-text")
-            reranker = MmarcoReranker(args.models / "reranker")
-        else:
-            text, image, reranker = FixtureTextEmbedder(), FixtureImageEmbedder(), None
+        providers = ProviderConfig("local" if args.models else "fixture", args.models).load(
+            rerank=bool(args.models or args.fixture_vectors),
+        )
+        text, image, reranker = providers.text, providers.image, providers.reranker
         results = run(text, image, reranker, variants, cases, args.k)
     print(json.dumps({
         "corpus": "synthetic", "vectors": "local_models" if args.models else "deterministic_fixture",
+        "evaluation_mode": "semantic" if args.models else "fixture_diagnostic" if args.fixture_vectors else "lexical",
         "k": args.k, "profiles": [text.profile.id, image.profile.id],
         "reranker_revision": reranker.revision if reranker else None,
         "pdf_checksums": {name: read_pdf(CORPUS / name).checksum for _, name in DOCUMENTS},

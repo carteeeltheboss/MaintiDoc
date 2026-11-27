@@ -12,9 +12,9 @@ from psycopg import Error
 from .db import connect, migrate
 from .documents import delete_document, ingest_pdf, list_revisions
 from .embeddings import FixtureImageEmbedder, FixtureTextEmbedder
-from .local_models import E5Small, MmarcoReranker, MultilingualClip
 from .ocr import OcrSettings
-from .retrieval import retrieve
+from .providers import ProviderConfig
+from .retrieval import ROUTES, retrieve
 from .vectors import search_vectors
 
 
@@ -48,7 +48,7 @@ def main() -> None:
     index_models.add_argument("--fixture-vectors", action="store_true")
     retrieval = commands.add_parser("retrieve", help="retrieve ranked and cited evidence")
     retrieval.add_argument("question")
-    retrieval.add_argument("--mode", choices=("lexical", "dense", "visual", "hybrid"), default="lexical")
+    retrieval.add_argument("--mode", choices=ROUTES, default="lexical")
     retrieval.add_argument("--source")
     retrieval.add_argument("--synthetic", action="store_true", default=None)
     retrieval.add_argument("--limit", type=int, default=5)
@@ -77,13 +77,13 @@ def main() -> None:
             elif args.command == "delete":
                 result = {"deleted": delete_document(conn, args.source)}
             elif args.command == "index-retrieval":
-                if args.models:
-                    text = E5Small(args.models / "e5")
-                    image = MultilingualClip(args.models / "clip-image", args.models / "clip-text")
                 ocr = OcrSettings.from_directory(args.tessdata) if args.tessdata else None
                 with redirect_stdout(sys.stderr):
+                    providers = ProviderConfig(
+                        "fixture" if args.fixture_vectors else "local", args.models,
+                    ).load()
                     publication = ingest_pdf(
-                        conn, args.pdf, args.source, text, image, structured=True, ocr=ocr,
+                        conn, args.pdf, args.source, providers.text, providers.image, structured=True, ocr=ocr,
                     )
                 result = {"embedding_type": "synthetic_fixture" if args.fixture_vectors else "model",
                           **asdict(publication)}
@@ -93,19 +93,16 @@ def main() -> None:
                 if args.rerank and (not args.models or args.mode != "hybrid"):
                     raise ValueError("--rerank requires hybrid mode and local models")
                 with redirect_stdout(sys.stderr):
-                    if args.mode == "lexical":
-                        text = image = None
-                    elif args.models:
-                        text = E5Small(args.models / "e5") if args.mode != "visual" else None
-                        image = MultilingualClip(
-                            args.models / "clip-image", args.models / "clip-text",
-                        ) if args.mode != "dense" else None
-                    reranker = MmarcoReranker(args.models / "reranker") if args.rerank else None
+                    settings = "lexical" if args.mode == "lexical" else "fixture" if args.fixture_vectors else "local"
+                    providers = ProviderConfig(settings, args.models).load(
+                        text="dense" in ROUTES[args.mode], image="visual" in ROUTES[args.mode],
+                        rerank=args.rerank,
+                    )
                     result = asdict(retrieve(
-                        conn, args.question, mode=args.mode, text=text, image=image,
+                        conn, args.question, mode=args.mode, text=providers.text, image=providers.image,
                         source_key=args.source, synthetic=True if args.fixture_vectors else args.synthetic,
                         branch_limit=max(10, args.limit), evidence_limit=args.limit,
-                        rerank=reranker, min_cosine=args.min_cosine,
+                        rerank=providers.reranker, min_cosine=args.min_cosine,
                     ))
             else:
                 provider = text if args.modality == "text" else image

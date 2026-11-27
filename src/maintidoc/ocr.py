@@ -4,10 +4,18 @@ from dataclasses import dataclass
 from hashlib import sha256
 from itertools import groupby
 from pathlib import Path
+from typing import Protocol
 
 import pymupdf
 
 from .local_models import local_path
+
+
+class OcrProvider(Protocol):
+    fingerprint: str
+    dpi: int
+
+    def extract_words(self, page, rect) -> list[tuple]: ...
 
 
 @dataclass(frozen=True)
@@ -15,6 +23,9 @@ class OcrSettings:
     tessdata: Path
     fingerprint: str
     dpi: int
+
+    def extract_words(self, page, rect) -> list[tuple]:
+        return ocr_words(page, rect, self)
 
     @classmethod
     def from_directory(cls, path: Path, dpi: int = 180):

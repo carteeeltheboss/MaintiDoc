@@ -2,7 +2,7 @@
 
 ## A. Identification
 
-**BLOCKED pour la qualification finale.** Les deux commits hors ligne et les 13 questions de référence ont été revus et rejoués. Le [manifeste d’acquisition CPU](ticket2-manifest.json) est proposé à l’approbation. Les vérifications avec de vrais modèles et de vraies données OCR attendent les ressources locales. Le [ticket 1](ticket1.md) reste la référence du stockage transactionnel.
+**IMPLEMENTED — EXTERNAL VALIDATION PENDING.** Les 13 questions de référence restent inchangées. Le [manifeste CPU](ticket2-manifest.json) attend une autorisation distincte. Les vérifications avec de vrais modèles et de vraies données OCR attendent les ressources locales. Le [ticket 1](ticket1.md) reste la référence du stockage transactionnel.
 
 **Prérequis.** Approbation de la stratégie et des dépendances. Pour les essais d’embeddings réels, disposer dans le dépôt des artefacts approuvés et de leurs empreintes. Pour l’OCR, disposer des données linguistiques autorisées. Le corpus industriel reste à fournir.
 
@@ -28,7 +28,7 @@ Exemple synthétique. « Que signifie PX-11 ? » doit retrouver le code exact da
 | `d8dcd6f` · Fusion, déduplication et citations | Le test à trois listes retrouve les scores RRF et le regroupement explicite légende–figure. Une contribution au plus par branche et par preuve. Les mêmes pages de révisions différentes restent distinctes. Le test de référence accepte l’identité complète dans le lot et rejette une page ou une révision différente. La vérification reste structurelle. |
 | `d8dcd6f` · Compatibilité du stockage | Même schéma et mêmes migrations que le ticket 1. `search_vectors` conserve l’ancien comportement si aucun couple de profils n’est demandé. `retrieve` lit ses branches dans un instantané commun. Les tests de rollback, profil, concurrence de lecture et redémarrage PostgreSQL sont passés. |
 | `8610528` · Reproductibilité | Suite hors ligne avec `MAINTIDOC_TEST_RESTART=1`, **27 réussites en 8,92 s**. L’évaluation lexicale rejouée sur le JSONL inchangé rend **4/9** cas positifs avec Recall@5, MRR et nDCG@5 à **0,444**, et **4/4** statuts négatifs ou ambigus corrects. Le contrôle a mesuré 3,24 ms p50 et 5,76 ms p95 sur un passage de 13 questions. Le graphique existant documente une exécution antérieure. |
-| Écarts avant qualification | Le CLI charge les modèles en CPU et le runner actuel ne propose pas la variante dense + lexicale seule. Il rapporte le rappel au seul `K` choisi et une latence totale par requête, sans séparation des phases ni mesure RAM/VRAM. OCR moteur et qualité sémantique restent à éprouver sur des entrées réelles. |
+| Écarts relevés lors de la revue précédente | La fusion dense + lexicale, les rappels multiples et le chronométrage étaient incomplets dans `8610528`. Ils sont livrés par la passe hors ligne décrite ci-dessous. Les mesures de mémoire, la qualité sémantique et l’OCR réel restent à éprouver. |
 
 ### B.2 · Les cinq questions positives manquées
 
@@ -427,7 +427,7 @@ uv pip install --python .venv/Scripts/python.exe --offline --no-index --no-deps 
 uv pip check --python .venv/Scripts/python.exe
 ```
 
-Les commandes ci-dessous illustrent l’exécution hors ligne après réception et contrôle. `--no-sync` conserve les auxiliaires installés depuis le manifeste. L’évaluation dans cette version lance cinq variantes. La sixième et les mesures par phase sont des tâches de qualification.
+Les commandes ci-dessous illustrent l’exécution hors ligne après réception et contrôle. `--no-sync` conserve les auxiliaires installés depuis le manifeste. L’évaluation instrumente les six variantes.
 
 ```powershell
 uv run --no-sync --offline --env-file .env python scripts/evaluate_retrieval.py --models .local/models
@@ -504,15 +504,32 @@ uv run --locked --offline --env-file .env python scripts/evaluate_retrieval.py
 uv run --locked --offline --env-file .env python scripts/evaluate_retrieval.py --fixture-vectors
 ```
 
-La première commande mesure le lexical seul. La seconde ajoute des diagnostics d’assemblage des branches avec les vecteurs déterministes. Le script publie le corpus, ses checksums, les effectifs, les métriques et les résultats par question. Ajouter `--chart` régénère le SVG lexical d’après le nouveau passage. Avec les ressources locales, `--models .local/models` permet de contrôler les cinq parcours actuellement câblés. La campagne finale dépend de l’ajout de la sixième variante et des mesures de phase.
+La première commande mesure le lexical seul. La seconde exerce les six variantes avec des vecteurs et un reranker déterministes, sous l’étiquette `fixture_diagnostic`. Le script publie les checksums, les effectifs, les métriques et les résultats ainsi que les latences par phase. `--chart` régénère le SVG lexical. `--models .local/models` activera les six variantes réelles lorsque les ressources seront disponibles.
 
 ### I.1 · Travaux restant à faire
 
 1. Faire approuver le manifeste, recevoir les artefacts dans les chemins du dépôt puis vérifier tailles et empreintes.
 2. Exercer séparément chaque modèle local et confirmer 384 dimensions pour E5, 512 pour les deux tours CLIP et un logit mMiniLM par paire. Mesurer les coûts du profil CPU avant de décider d’une variante GPU.
 3. Tester l’OCR moteur avec un scan et une page mixte synthétiques, hors des 13 questions. Le lot OCR peut être qualifié indépendamment, en utilisant le mode d’indexation `--fixture-vectors --tessdata .local/tessdata` sur un PDF synthétique marqué.
-4. Ajouter la fusion dense + lexicale seule au runner, les rappels à trois seuils, les mesures par phase et la mémoire. Éprouver le parcours complet, puis comparer les six variantes et produire les graphiques mesurés.
+4. Exécuter la campagne instrumentée avec les modèles. Mesurer aussi les pics de mémoire et les répétitions de la campagne finale. Comparer les six variantes et produire les graphiques mesurés.
 5. Préserver les filtres de révision et les citations, enquêter sur les régressions et conserver la meilleure configuration mesurée dans le budget. La validation sur manuels industriels nécessite toujours un corpus autorisé.
+
+### I.2 · Passe hors ligne des quatre tickets
+
+`ProviderConfig` distingue les modes lexical, local et fixture. Le mode local lève une erreur si un checkpoint manque. Le contrat `OcrProvider` permet d’exercer l’indexation et le choix des pages. Un test confirme qu’une page avec texte natif est épargnée et que le texte OCR simulé conserve sa page. Le moteur Tesseract réel demeure en attente.
+
+```mermaid
+flowchart LR
+    C["ProviderConfig explicite"] --> L["Lexical · PostgreSQL"]
+    C --> F["Fixture · diagnostic étiqueté"]
+    C --> R["Local · artefacts vérifiés"]
+    R --> M["Modèle absent · erreur explicite"]
+    L --> E["Runner · métriques par variante"]
+    F --> E
+    R --> E
+```
+
+Le runner calcule Recall@1, @3 et @5 sans compter deux fois un groupe de preuve. Il sépare les temps de génération des vecteurs, lecture SQL, fusion et reranking. **29 tests réussis** et **1 test de redémarrage ignoré** lors du contrôle ciblé. Le runner a rejoué les six variantes en diagnostic et confirmé le lexical à **4/9** questions positives et **4/4** statuts négatifs ou ambigus corrects. Aucun score vectoriel de fixture n’est présenté comme mesure sémantique.
 
 ## J. Synthèse technique
 

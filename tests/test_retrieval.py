@@ -7,6 +7,7 @@ import pytest
 from maintidoc.documents import ingest_pdf
 from maintidoc.embeddings import FixtureImageEmbedder, FixtureTextEmbedder
 from maintidoc.retrieval import fuse_rankings, identifiers, retrieve, validate_citation
+from maintidoc.providers import ProviderConfig
 
 CORPUS = Path(__file__).resolve().parents[1] / "corpus" / "synthetic"
 
@@ -40,6 +41,28 @@ def test_hybrid_lexical_alarms_and_citations(database):
     assert not validate_citation(replace(item.citation, page=2), result.evidence)
     with pytest.raises(ValueError, match="Fixture"):
         retrieve(conn, "PX-12", text=text, mode="dense")
+    text_fusion = retrieve(conn, "PX-12", text=text, mode="hybrid_text", synthetic=True)
+    assert set(text_fusion.rankings) == {"dense", "lexical"}
+    assert set(text_fusion.phase_ms) == {"dense_embedding", "database", "fusion"}
+
+
+def test_provider_selection_never_substitutes_fixture(tmp_path):
+    assert ProviderConfig("lexical").load().text is None
+    assert ProviderConfig("fixture").load(rerank=True).reranker.revision.startswith("fixture")
+    with pytest.raises(ValueError, match="Local checkpoint missing"):
+        ProviderConfig("local", tmp_path).load()
+
+
+def test_metrics_count_document_groups_and_keep_occupied_ranks(monkeypatch):
+    monkeypatch.syspath_prepend(str(CORPUS.parents[1] / "scripts"))
+    from evaluate_retrieval import scores
+
+    references = [{"keys": ["a", "a2"], "grade": 3}, {"keys": ["b"], "grade": 2}]
+    result = scores(references, ["miss", "a", "a2", "b"], 5)
+    assert result["recall_at_1"] == 0
+    assert result["recall_at_3"] == 0.5
+    assert result["recall_at_5"] == 1
+    assert result["rr"] == 0.5 and 0 < result["ndcg"] < 1
 
 
 def test_rrf_three_branches_and_linked_image():

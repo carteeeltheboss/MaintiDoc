@@ -7,7 +7,7 @@ from textwrap import wrap
 
 import pymupdf
 
-from .ocr import OcrSettings, aligned_ocr_table, ocr_lines, ocr_words, usable_native
+from .ocr import OcrProvider, aligned_ocr_table, ocr_lines, usable_native
 
 MAX_PDF_BYTES = 32 * 1024 * 1024
 MAX_IMAGE_BYTES = 64 * 1024 * 1024
@@ -86,7 +86,7 @@ def _table_items(page: int, key: str, metadata: dict) -> list[ContentItem]:
     return items
 
 
-def _page_ocr_items(page, native_text: str, images: list[ContentItem], settings: OcrSettings):
+def _page_ocr_items(page, native_text: str, images: list[ContentItem], settings: OcrProvider):
     bounds = page.rect * page.derotation_matrix
     has_native = usable_native(native_text)
     regions = []
@@ -98,7 +98,7 @@ def _page_ocr_items(page, native_text: str, images: list[ContentItem], settings:
             if rect.width >= 80 and rect.height >= 35 and not usable_native(page.get_text(clip=rect)):
                 regions.append((image.key, rect, image.key))
     for key, rect, image_key in regions:
-        words = ocr_words(page, rect, settings)
+        words = settings.extract_words(page, rect)
         for index, (text, bbox) in enumerate(ocr_lines(words), 1):
             metadata = {"bbox": bbox, "method": "ocr", "ocr_languages": "fra+eng"}
             if image_key:
@@ -108,7 +108,7 @@ def _page_ocr_items(page, native_text: str, images: list[ContentItem], settings:
             yield from _table_items(page.number + 1, "ocr-table", table)
 
 
-def extract_source(source: PdfSource, *, structured: bool = False, ocr: OcrSettings | None = None) -> ExtractedPdf:
+def extract_source(source: PdfSource, *, structured: bool = False, ocr: OcrProvider | None = None) -> ExtractedPdf:
     items = []
     image_bytes = 0
     try:

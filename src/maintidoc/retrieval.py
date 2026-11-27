@@ -5,6 +5,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from math import isfinite
 import re
+from time import perf_counter
 import unicodedata
 from uuid import UUID, uuid5
 
@@ -12,6 +13,10 @@ from .embeddings import ImageEmbedder, TextEmbedder
 from .vectors import search_vectors
 
 BRANCHES = ("dense", "lexical", "visual")
+ROUTES = {
+    "dense": ("dense",), "lexical": ("lexical",), "visual": ("visual",),
+    "hybrid_text": ("dense", "lexical"), "hybrid": BRANCHES,
+}
 DASHES = "‐‑‒–—−"
 CODE = r"[A-Z0-9]+(?:-[A-Z0-9]+)+"
 TOKEN = re.compile(rf"(?<![A-Z0-9-]){CODE}(?![A-Z0-9-])")
@@ -149,6 +154,7 @@ class RetrievalResult:
     embedding_mode: str
     profile_ids: dict[str, str]
     reranker_revision: str | None
+    phase_ms: dict[str, float] = field(default_factory=dict)
 
 
 def retrieve(
@@ -163,10 +169,9 @@ def retrieve(
         raise ValueError("Invalid evidence, branch or reranking limit")
     if min_cosine is not None and not -1 <= min_cosine <= 1:
         raise ValueError("Expected a cosine threshold between -1 and 1")
-    routes = {"dense": ("dense",), "lexical": ("lexical",), "visual": ("visual",), "hybrid": BRANCHES}
-    if mode not in routes:
+    if mode not in ROUTES:
         raise ValueError("Unknown retrieval mode")
-    branches = routes[mode]
+    branches = ROUTES[mode]
     if ("dense" in branches and text is None) or ("visual" in branches and image is None):
         raise ValueError("This mode requires the corresponding embedding providers")
     if (text and text.profile.modality != "text") or (image and image.profile.modality != "image"):
@@ -182,10 +187,15 @@ def retrieve(
     profiles = (text.profile.id, image.profile.id) if text and image else None
     filters = dict(limit=branch_limit, source_key=source_key, synthetic=synthetic, profiles=profiles)
     vectors = {}
+    phase_ms = {}
     if "dense" in branches:
+        started = perf_counter()
         vectors["dense"] = (text.profile, text.encode_query(query))
+        phase_ms["dense_embedding"] = (perf_counter() - started) * 1000
     if "visual" in branches:
+        started = perf_counter()
         vectors["visual"] = (image.profile, image.encode_query(query))
+        phase_ms["visual_embedding"] = (perf_counter() - started) * 1000
     if not vectors:
         embedding_mode = "none"
     else:
@@ -193,6 +203,7 @@ def retrieve(
     rankings = {}
     profile_ids = {provider.profile.modality: provider.profile.id for provider in providers}
     reranker_revision = getattr(rerank, "revision", None)
+    started = perf_counter()
     # This operation owns its transaction and needs an idle connection.
     with conn.transaction():
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -205,13 +216,14 @@ def retrieve(
                 rankings[branch] = [
                     hit for hit in hits if min_cosine is None or hit["score"] >= min_cosine
                 ]
+    phase_ms["database"] = (perf_counter() - started) * 1000
     codes = {code for code in identifiers(query) if any(char.isdigit() for char in code)}
     if codes and "lexical" in branches:
         matched = {code for hit in rankings["lexical"] for code in hit["exact_codes"]}
         if not codes <= matched:
             return RetrievalResult(
                 "insufficient_evidence", "no_exact_identifier", rankings, [], embedding_mode,
-                profile_ids, reranker_revision,
+                profile_ids, reranker_revision, phase_ms,
             )
     generic = set(re.findall(r"\w+", query.casefold()))
     if not source_key and not identifiers(query) and len(generic) <= 4 and (
@@ -219,18 +231,21 @@ def retrieve(
     ) and len({hit["source_key"] for hit in rankings.get("lexical", [])}) > 1:
         return RetrievalResult(
             "needs_clarification", "multiple_matching_sources", rankings, [], embedding_mode,
-            profile_ids, reranker_revision,
+            profile_ids, reranker_revision, phase_ms,
         )
+    started = perf_counter()
     ordered = fuse_rankings(rankings, k=rrf_k)
+    phase_ms["fusion"] = (perf_counter() - started) * 1000
     if not ordered:
         return RetrievalResult(
             "insufficient_evidence", "no_candidates", rankings, [], embedding_mode,
-            profile_ids, reranker_revision,
+            profile_ids, reranker_revision, phase_ms,
         )
     reason = None
     if rerank is not None:
         textual = [item for item in ordered if item.text is not None][:rerank_limit]
         if textual:
+            started = perf_counter()
             try:
                 scores = list(rerank(query, [item.text for item in textual]))
                 if len(scores) != len(textual) or not all(isfinite(score) for score in scores):
@@ -242,6 +257,8 @@ def retrieve(
                 ordered = [next(slots) if item.citation in scored else item for item in ordered]
             except (ValueError, RuntimeError, TypeError):
                 reason = "reranker_unavailable_used_rrf"
+            finally:
+                phase_ms["reranking"] = (perf_counter() - started) * 1000
     if codes and "lexical" in rankings:
         exact = sorted((item for item in ordered if item.exact_codes & codes), key=lambda item: item.ranks["lexical"])
         pinned = []
@@ -260,4 +277,4 @@ def retrieve(
                                    if not selected[i].exact_codes & codes), None)
                 if replacement is not None and expendable is not None:
                     selected[expendable] = replacement
-    return RetrievalResult("ok", reason, rankings, selected, embedding_mode, profile_ids, reranker_revision)
+    return RetrievalResult("ok", reason, rankings, selected, embedding_mode, profile_ids, reranker_revision, phase_ms)
