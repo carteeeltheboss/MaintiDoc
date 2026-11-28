@@ -1,0 +1,376 @@
+"""Local document workspace. Serve with python -m maintidoc.web."""
+
+from argparse import ArgumentParser
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
+from functools import lru_cache
+from os import walk
+from pathlib import Path
+import re
+from threading import Lock
+from time import perf_counter
+from urllib.parse import quote, urlsplit
+from uuid import UUID, uuid4
+
+import uvicorn
+from starlette.applications import Starlette
+from starlette.exceptions import HTTPException
+from starlette.middleware import Middleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.routing import Route
+
+from .db import connect
+from .documents import ingest_pdf
+from .langgraph_adapter import run_langgraph
+from .llm_local import LocalChatProvider
+from .ocr import OcrSettings
+from .pdf import MAX_PDF_BYTES, InvalidPdf, read_pdf
+from .providers import ProviderConfig
+from .retrieval import identifiers, retrieve
+from .workflow import Analysis, Workflow
+
+ROOT = Path.cwd().resolve()
+DATA = ROOT / "data"
+INDEXER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="maintidoc-index")
+JOBS: OrderedDict[str, dict] = OrderedDict()
+JOBS_LOCK = Lock()
+MODEL_LOCK = Lock()
+IMAGE_TYPES = {"png": "image/png", "jpeg": "image/jpeg", "jpg": "image/jpeg",
+               "gif": "image/gif", "webp": "image/webp", "bmp": "image/bmp"}
+
+
+def local_path(value: str) -> Path:
+    relative = Path(value)
+    path = DATA / relative
+    if relative.is_absolute() or relative.drive or not relative.parts or ".." in relative.parts:
+        raise ValueError("Choisissez un PDF dans data/.")
+    if path.suffix.lower() != ".pdf" or not path.resolve().is_relative_to(DATA.resolve()):
+        raise ValueError("Choisissez un PDF dans data/.")
+    for item in (path, *path.parents):
+        if item == ROOT:
+            break
+        if item.exists() and (getattr(item.lstat(), "st_reparse_tag", 0) or item.is_symlink()):
+            raise ValueError("Les liens et jonctions sont exclus.")
+    return path
+
+
+@lru_cache(maxsize=1)
+def providers():
+    from .local_models import _offline_runtime
+
+    _offline_runtime()
+    import torch
+
+    torch.set_num_threads(4)
+    return ProviderConfig("local", Path(".local/models")).load(rerank=True)
+
+
+@lru_cache(maxsize=1)
+def ocr_settings():
+    return OcrSettings.from_directory(Path(".local/tessdata"))
+
+
+@lru_cache(maxsize=1)
+def language_backend():
+    return LocalChatProvider.from_environment(("hybrid",))
+
+
+def update_job(key: str, **fields):
+    with JOBS_LOCK:
+        JOBS[key].update(fields)
+
+
+def index_job(key: str, name: str):
+    started = perf_counter()
+    try:
+        path = local_path(name)
+        update_job(key, phase="models")
+        with MODEL_LOCK:
+            local = providers()
+            with connect() as conn:
+                result = ingest_pdf(
+                    conn, path, name, local.text, local.image, structured=True, ocr=ocr_settings(),
+                    progress=lambda phase, done, total: update_job(key, phase=phase, done=done, total=total),
+                )
+            with connect() as conn:
+                info = conn.execute("""
+                    SELECT r.page_count, count(c.id) AS pieces,
+                           count(*) FILTER (WHERE c.kind='image') AS images,
+                           count(*) FILTER (WHERE c.kind='table') AS tables
+                    FROM document_revisions r LEFT JOIN content_items c ON c.revision_id=r.id
+                    WHERE r.id=%s GROUP BY r.id
+                """, (result.revision_id,)).fetchone()
+        payload = asdict(result)
+        payload.update(document_id=str(result.document_id), revision_id=str(result.revision_id), **info)
+        update_job(key, phase="ready", result=payload, elapsed_ms=round((perf_counter()-started)*1000))
+    except (InvalidPdf, ValueError, FileNotFoundError) as exc:
+        update_job(key, phase="error", error=str(exc))
+    except Exception:
+        import logging
+        logging.exception("Indexing failed")
+        update_job(key, phase="error", error="Échec de l’indexation. Consultez le journal local.")
+
+
+def queue_index(name: str):
+    path = local_path(name)
+    if not path.is_file():
+        raise FileNotFoundError(name)
+    name = path.relative_to(DATA).as_posix()
+    with JOBS_LOCK:
+        for key, item in JOBS.items():
+            if item["file"] == name and item["phase"] not in {"ready", "error"}:
+                return key
+        if len(JOBS) >= 32:
+            completed = [key for key, item in JOBS.items() if item["phase"] in {"ready", "error"}]
+            if not completed:
+                raise ValueError("La file d’indexation est pleine.")
+            JOBS.pop(completed[0])
+        key = uuid4().hex
+        JOBS[key] = {"file": name, "phase": "queued", "done": 0, "total": 0}
+    INDEXER.submit(index_job, key, name)
+    return key
+
+
+def check_origin(request):
+    origin = request.headers.get("origin")
+    if origin and urlsplit(origin).netloc != request.headers.get("host"):
+        raise HTTPException(403, "Origine non autorisée.")
+
+
+async def homepage(request):
+    return FileResponse(Path(__file__).with_name("web.html"), headers={"Cache-Control": "no-store"})
+
+
+def library(request):
+    with connect() as conn:
+        rows = conn.execute("""
+            SELECT d.source_key, r.source_name, r.page_count, r.content_sha256
+            FROM documents d JOIN document_revisions r ON r.id=d.active_revision_id
+        """).fetchall()
+    indexed = {row["content_sha256"]: row["page_count"] for row in rows}
+    files = []
+    for folder, dirs, names in walk(DATA):
+        dirs[:] = [
+            name for name in dirs if not getattr((Path(folder) / name).lstat(), "st_reparse_tag", 0)
+            and not (Path(folder) / name).is_symlink()
+        ]
+        for name in names:
+            relative = (Path(folder) / name).relative_to(DATA).as_posix()
+            if not name.lower().endswith(".pdf"):
+                continue
+            try:
+                path = local_path(relative)
+                pages = indexed.get(read_pdf(path).checksum)
+                files.append({"file": relative, "name": name, "pages": pages})
+            except (OSError, ValueError):
+                continue
+    files.sort(key=lambda file: file["file"].casefold())
+    llm = language_backend()
+    return JSONResponse({"files": files, "llm": llm.model if llm else None})
+
+
+async def start_index(request):
+    check_origin(request)
+    try:
+        body = await request.json()
+        name = body["file"]
+        if not isinstance(name, str):
+            raise ValueError("Nom de fichier invalide.")
+        return JSONResponse({"job": queue_index(name)}, status_code=202)
+    except (KeyError, TypeError, ValueError, FileNotFoundError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+async def upload(request):
+    check_origin(request)
+    try:
+        original = request.headers["x-maintidoc-filename"]
+        from urllib.parse import unquote
+
+        name = unquote(original)
+        if not re.fullmatch(r'[^/\\:\x00-\x1f<>|?*"]+\.pdf', name, re.IGNORECASE):
+            raise ValueError("Nom de PDF invalide.")
+        path = local_path(f"manuals/uploads/{name}")
+        length = int(request.headers.get("content-length") or 0)
+        if length > MAX_PDF_BYTES:
+            raise ValueError("Le PDF dépasse 32 Mio.")
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > MAX_PDF_BYTES:
+                raise ValueError("Le PDF dépasse 32 Mio.")
+            data.extend(chunk)
+        if b"%PDF-" not in data[:1024]:
+            raise ValueError("Signature PDF absente.")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        local_path(f"manuals/uploads/{name}")
+        try:
+            with path.open("xb") as stream:
+                stream.write(data)
+        except FileExistsError:
+            if path.stat().st_size != len(data) or path.read_bytes() != data:
+                raise HTTPException(409, "Ce nom existe déjà. Renommez le nouveau fichier.")
+        relative = path.relative_to(DATA).as_posix()
+        return JSONResponse({"file": relative, "job": queue_index(relative)}, status_code=202)
+    except (KeyError, ValueError, OSError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+def job_status(request):
+    with JOBS_LOCK:
+        job = JOBS.get(request.path_params["key"])
+        if job is None:
+            raise HTTPException(404, "Indexation inconnue.")
+        return JSONResponse(dict(job))
+
+
+class DocumentAnswer:
+    """One generation call for the selected document and the retrieved evidence."""
+
+    mode = "local_openai_chat"
+
+    def __init__(self, backend, previous):
+        self.backend = backend
+        self.previous = previous
+        self.elapsed_ms = 0
+
+    def analyze(self, query, context):
+        return Analysis("document", "hybrid")
+
+    def assess(self, query, results):
+        return "sufficient" if any(item.text for result in results for item in result.evidence) else "insufficient"
+
+    def generate(self, query, evidence):
+        started = perf_counter()
+        try:
+            return self.backend.generate(query, evidence, context=self.previous)
+        finally:
+            self.elapsed_ms += (perf_counter() - started) * 1000
+
+
+def search_document(name: str, query: str, previous: str, answer: bool):
+    path = local_path(name)
+    start = perf_counter()
+    checksum = read_pdf(path).checksum
+    with connect() as conn:
+        row = conn.execute("SELECT source_key FROM documents WHERE active_sha256=%s", (checksum,)).fetchone()
+    if not row:
+        raise HTTPException(409, "Indexez ce PDF avant de poser une question.")
+    name = row["source_key"]
+    search_query = query
+    if previous and not identifiers(query) and len(query.split()) <= 12:
+        search_query = f"{previous[:650]}\n{query}"[:2000]
+    last = None
+    search_time = 0
+
+    def search(_question, _strategy):
+        nonlocal last, search_time
+        began = perf_counter()
+        with MODEL_LOCK:
+            local = providers()
+            with connect() as conn:
+                last = retrieve(
+                    conn, search_query, source_key=name, mode="hybrid", text=local.text, image=local.image,
+                    rerank=local.reranker, branch_limit=10, evidence_limit=6, rerank_limit=8,
+                )
+        search_time += (perf_counter()-began)*1000
+        return last
+
+    backend = language_backend() if answer else None
+    if backend:
+        language = DocumentAnswer(backend, previous)
+        state = run_langgraph(Workflow(search, language, max_retries=0), query)
+        response, status, error = state.response, state.status, state.error
+        citations = [str(item.content_id) for item in state.citations]
+        answer_ms = round(language.elapsed_ms)
+    else:
+        search(query, "hybrid")
+        response, citations, answer_ms = None, [], 0
+        status, error = ("unavailable", "provider_unavailable") if answer else (last.status, last.reason)
+    elapsed = round((perf_counter()-start)*1000)
+    evidence = []
+    for item in last.evidence if last else []:
+        ref = item.citation
+        evidence.append({
+            "id": str(ref.content_id), "page": ref.page, "kind": ref.kind, "text": item.text,
+            "table": {"headers": item.metadata.get("headers"), "rows": item.metadata.get("rows"),
+                      "cells": item.metadata.get("cells")} if ref.kind == "table" else None,
+            "page_url": f"/pdf/{ref.revision_id}#page={ref.page}",
+            "image_url": f"/image/{ref.content_id}" if item.asset_id else None,
+        })
+    return {
+        "status": status, "error": error, "response": response, "citations": citations,
+        "evidence": evidence, "retrieval_ms": round(search_time), "answer_ms": answer_ms, "total_ms": elapsed,
+        "retrieval_reason": last.reason if last else None,
+    }
+
+
+async def ask(request):
+    from starlette.concurrency import run_in_threadpool
+
+    check_origin(request)
+    try:
+        body = await request.json()
+        query, name = body["question"], body["file"]
+        previous = body.get("previous", "")
+        if not all(isinstance(v, str) for v in (query, name, previous)) or not 1 <= len(query.strip()) <= 2000:
+            raise ValueError("Saisissez une question de 1 à 2 000 caractères.")
+        result = await run_in_threadpool(search_document, name, query.strip(), previous[:1000], body.get("answer") is True)
+        return JSONResponse(result)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+def original_pdf(request):
+    with connect() as conn:
+        record = conn.execute(
+            "SELECT source_pdf, source_name FROM document_revisions WHERE id=%s",
+            (request.path_params["id"],),
+        ).fetchone()
+    if not record:
+        raise HTTPException(404, "PDF introuvable.")
+    filename = quote(record["source_name"], safe="")
+    return Response(record["source_pdf"], media_type="application/pdf",
+                    headers={"Content-Disposition": f"inline; filename*=UTF-8''{filename}"})
+
+
+def original_image(request):
+    with connect() as conn:
+        record = conn.execute("""
+            SELECT image_content, metadata->>'ext' AS format
+            FROM content_items WHERE id=%s AND kind='image'
+        """, (request.path_params["id"],)).fetchone()
+    if not record or record["format"] not in IMAGE_TYPES:
+        raise HTTPException(404, "Image indisponible dans ce format.")
+    return Response(record["image_content"], media_type=IMAGE_TYPES[record["format"]])
+
+
+async def web_error(_request, exc):
+    return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
+
+
+app = Starlette(
+    routes=[
+        Route("/", homepage), Route("/api/library", library), Route("/api/index", start_index, methods=["POST"]),
+        Route("/api/upload", upload, methods=["POST"]), Route("/api/jobs/{key}", job_status),
+        Route("/api/search", ask, methods=["POST"]), Route("/pdf/{id:uuid}", original_pdf),
+        Route("/image/{id:uuid}", original_image),
+    ],
+    middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])],
+    exception_handlers={HTTPException: web_error},
+)
+
+
+def main():
+    parser = ArgumentParser(prog="python -m maintidoc.web")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--index", metavar="PDF_DANS_DATA")
+    args = parser.parse_args()
+    if args.index:
+        queue_index(args.index)
+    uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False)
+
+
+if __name__ == "__main__":
+    main()

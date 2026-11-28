@@ -1,5 +1,6 @@
 """Ingest and publish document revisions atomically."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
@@ -55,6 +56,7 @@ def _duplicate(source_key, pipeline, current, owner):
 def ingest_pdf(
     conn, path: Path, source_key: str, text: TextEmbedder, image: ImageEmbedder, *,
     structured: bool = False, ocr: OcrProvider | None = None,
+    progress: Callable[[str, int, int], None] | None = None,
 ) -> IngestResult:
     source_key = source_key.strip()
     if not 1 <= len(source_key) <= 200:
@@ -76,18 +78,23 @@ def ingest_pdf(
     document_id = uuid5(DOCUMENT_NAMESPACE, source_key)
     revision_id = uuid5(document_id, f"{source.checksum}:{pipeline}")
     start = perf_counter()
+    if progress:
+        progress("extraction", 0, 0)
     pdf = extract_source(source, structured=structured, ocr=ocr)
     extracted = perf_counter()
     if not pdf.synthetic and any(
         provider.profile.configuration.get("semantic") is False for provider in (text, image)
     ):
         raise ValueError("Fixture embedding providers are restricted to marked synthetic PDFs")
-    vectors = [
-        image.encode_image(item.image) if item.kind == "image" else text.encode_passage(item.text)
-        for item in pdf.items
-    ]
+    vectors = []
+    for index, item in enumerate(pdf.items):
+        if progress:
+            progress("embeddings", index, len(pdf.items))
+        vectors.append(image.encode_image(item.image) if item.kind == "image" else text.encode_passage(item.text))
     embedded = perf_counter()
 
+    if progress:
+        progress("publication", len(pdf.items), len(pdf.items))
     with conn.transaction():
         conn.execute("SELECT pg_advisory_xact_lock(%s)", (PUBLICATION_LOCK,))
         latest, owner = _active_rows(conn, source_key, source.checksum)

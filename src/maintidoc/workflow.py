@@ -26,6 +26,7 @@ class Analysis:
 class Answer:
     text: str
     citations: tuple[Citation, ...]
+    answerable: bool = True
 
 
 class LanguageProvider(Protocol):
@@ -193,6 +194,9 @@ class Workflow:
 
     def _verify(self, state: WorkflowState):
         answer = state._draft
+        if isinstance(answer, Answer) and not answer.answerable:
+            self._finish(state, "insufficient_evidence", "no_supported_answer")
+            return
         if (not isinstance(answer, Answer) or not isinstance(answer.text, str)
                 or not answer.text.strip() or len(answer.text) > 8000
                 or not answer.citations or not all(

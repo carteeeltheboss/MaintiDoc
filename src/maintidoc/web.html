@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MaintiDoc</title>
+<style>
+:root{color-scheme:light;--ink:#14272a;--muted:#53666c;--line:#d8e2e1;--panel:#fff;--accent:#135c56;--soft:#eaf4f0;--paper:#f3f7f5}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 system-ui,"Segoe UI",sans-serif}
+header{background:#102e2d;color:#fff}
+.shell{max-width:1180px;margin:auto;padding:0 26px}
+header .shell{display:flex;align-items:center;justify-content:space-between;gap:20px;min-height:68px}
+.brand{font-size:22px;font-weight:700;letter-spacing:-.035em}
+#model{font-size:13px;color:#cce2dc;text-align:right}
+main.shell{padding-block:36px 56px}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(24px,3vw,38px);line-height:1.15;letter-spacing:-.045em;margin-bottom:22px}
+h2{font-size:20px;letter-spacing:-.025em}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px}
+.library{margin-bottom:20px}
+.library-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:end}
+label,.label{display:block;font-size:13px;font-weight:650;margin-bottom:6px}
+select,textarea,button,.upload{font:inherit;border-radius:8px}
+select,textarea{width:100%;min-width:0;background:#fff;color:var(--ink);border:1px solid #b8c9c7;padding:10px 12px}
+select{height:45px;text-overflow:ellipsis}
+button,.upload{min-height:44px;cursor:pointer;border:1px solid #b8c9c7;background:#fff;color:var(--ink);padding:9px 15px;font-weight:650}
+button:disabled,.upload[aria-disabled=true]{cursor:default;opacity:.55}
+button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+button:not(:disabled):hover,.upload:hover{filter:brightness(.96)}
+:focus-visible{outline:3px solid #2d887c;outline-offset:3px}
+#upload{position:absolute;width:1px;height:1px;opacity:0}
+#upload:focus-visible + .upload{outline:3px solid #2d887c;outline-offset:3px}
+.upload{margin:0;white-space:nowrap}
+.status{color:var(--muted);font-size:14px;margin-top:10px;overflow-wrap:anywhere}
+progress{width:100%;height:9px;accent-color:var(--accent);display:block;margin-top:8px}
+[hidden]{display:none!important}
+.grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:20px;align-items:start}
+.section-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px}
+textarea{display:block;resize:vertical;min-height:86px}
+.controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.turn{border-top:1px solid var(--line);padding:14px 0;overflow-wrap:anywhere}
+.turn:first-child{border-top:0}
+.question{font-weight:650;margin-bottom:8px}
+.answer,.excerpt{white-space:pre-wrap;overflow-wrap:anywhere}
+.refs{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
+a{color:var(--accent);font-weight:650;text-underline-offset:3px}
+.refs a{font-size:13px;background:var(--soft);border-radius:6px;padding:3px 8px}
+#conversation:not(:empty){margin-bottom:13px;max-height:430px;overflow:auto}
+.empty{color:var(--muted);font-size:14px}
+#evidence{display:grid;gap:10px}
+.source{border:1px solid var(--line);border-radius:9px;padding:12px}
+.source h3{font-size:15px}
+.source-top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
+.source-top a{white-space:nowrap;font-size:13px}
+.source img{display:block;max-width:100%;max-height:350px;margin:auto;object-fit:contain}
+.excerpt{font-size:14px;max-height:250px;overflow:auto}
+.scroll{overflow:auto;max-height:290px}
+table{border-collapse:collapse;font-size:13px;width:100%;min-width:220px}
+td,th{border:1px solid var(--line);padding:5px 7px;text-align:left;vertical-align:top}
+th{background:var(--soft)}
+.error{color:#8d3028}
+@media(max-width:780px){.grid{grid-template-columns:1fr}.shell{padding-inline:15px}main.shell{padding-block:23px}.panel{padding:15px}.library-row{grid-template-columns:1fr 1fr}.library-row > div:first-child{grid-column:span 2}}
+</style>
+</head>
+<body>
+<header><div class="shell"><span class="brand">MaintiDoc</span><span id="model">Connexion locale</span></div></header>
+<main class="shell">
+  <h1>Assistant documentaire</h1>
+  <section class="panel library" aria-label="Bibliothèque de PDF">
+    <div class="library-row">
+      <div><label for="file">Document PDF</label><select id="file"></select></div>
+      <button id="index" type="button">Indexer</button>
+      <div><input id="upload" type="file" accept="application/pdf,.pdf"><label class="upload" for="upload">Ajouter un PDF</label></div>
+    </div>
+    <div id="indexStatus" class="status" role="status">Chargement des documents…</div>
+    <progress id="indexProgress" aria-label="Progression de l’indexation" hidden></progress>
+  </section>
+  <div class="grid">
+    <section class="panel" aria-labelledby="questionTitle">
+      <div class="section-head"><h2 id="questionTitle">Questions</h2></div>
+      <div id="conversation" aria-live="polite"></div>
+      <form id="query">
+        <label for="question">Votre question</label>
+        <textarea id="question" maxlength="2000" required placeholder="Que signifie cette alarme ?"></textarea>
+        <div class="controls">
+          <button class="primary" id="answer" type="submit">Obtenir une réponse</button>
+          <button id="search" type="submit">Rechercher</button>
+        </div>
+      </form>
+      <div id="queryStatus" class="status" role="status"></div>
+    </section>
+    <section class="panel" aria-labelledby="sourceTitle">
+      <div class="section-head"><h2 id="sourceTitle">Sources</h2></div>
+      <div id="evidence"><p class="empty">Les passages, tableaux et images retrouvés apparaîtront ici.</p></div>
+    </section>
+  </div>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const state = {files: [], previous: "", indexing: false, asking: false, llm: null};
+const labels = {queued:"En attente",models:"Chargement des modèles",extraction:"Extraction du PDF et OCR ciblé",embeddings:"Calcul des embeddings",publication:"Enregistrement dans PostgreSQL"};
+const statuses = {unavailable:"Le moteur de réponse local est indisponible.",insufficient_evidence:"Sources insuffisantes pour répondre.",needs_clarification:"Précisez votre question.",error:"La réponse n’a pas pu être validée."};
+function node(tag, text, cls) {
+  const el = document.createElement(tag);
+  if (text !== undefined) el.textContent = text;
+  if (cls) el.className = cls;
+  return el;
+}
+async function api(url, options) {
+  const response = await fetch(url, options);
+  const body = await response.text();
+  let result;
+  try { result = JSON.parse(body); }
+  catch { throw new Error("Le serveur local a renvoyé une erreur."); }
+  if (!response.ok) throw new Error(result.error || "La demande a échoué.");
+  return result;
+}
+function post(url, body) {
+  return api(url, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+}
+function active() { return state.files.find(file => file.file === $("file").value); }
+function controls() {
+  const selected = active();
+  $("index").disabled = !selected || state.indexing;
+  $("upload").disabled = state.indexing;
+  $("file").disabled = state.indexing || state.asking || !state.files.length;
+  $("answer").disabled = state.asking || !selected?.pages || !state.llm;
+  $("search").disabled = state.asking || !selected?.pages;
+}
+function message(id, text, failed=false) {
+  $(id).textContent = text;
+  $(id).classList.toggle("error", failed);
+}
+function selection() {
+  const selected = active();
+  message("indexStatus", selected?.pages ? `Indexé · ${selected.pages} pages` :
+    selected ? "Ce fichier doit être indexé." : "Ajoutez un PDF pour commencer.");
+  controls();
+}
+async function refresh(wanted) {
+  const data = await api("/api/library");
+  state.files = data.files;
+  state.llm = data.llm;
+  $("model").textContent = data.llm ? `LLM local · ${data.llm}` : "Recherche locale";
+  $("file").replaceChildren(...data.files.map(file => {
+    const option = node("option", file.file);
+    option.value = file.file;
+    return option;
+  }));
+  if (data.files.some(file => file.file === wanted)) $("file").value = wanted;
+  selection();
+}
+async function monitor(key, file) {
+  const progress = $("indexProgress");
+  progress.hidden = false;
+  for (;;) {
+    const info = await api(`/api/jobs/${key}`);
+    if (info.phase === "error") throw new Error(info.error);
+    if (info.phase === "ready") {
+      await refresh(file);
+      const detail = info.result.status === "duplicate" ? "Index existant réutilisé" : "Indexation terminée";
+      message("indexStatus", `${detail} · ${info.result.page_count} pages · ${info.result.pieces} éléments`);
+      return;
+    }
+    if (info.total) { progress.max = info.total; progress.value = info.done; }
+    else progress.removeAttribute("value");
+    message("indexStatus", (labels[info.phase] || info.phase) +
+      (info.phase === "embeddings" && info.total ? ` · ${info.done}/${info.total}` : "…"));
+    await new Promise(resolve => setTimeout(resolve, 450));
+  }
+}
+async function index(getJob) {
+  state.indexing = true;
+  controls();
+  try {
+    const {job, file} = await getJob();
+    await monitor(job, file);
+  } catch (err) { message("indexStatus", err.message, true); }
+  finally {
+    state.indexing = false;
+    $("indexProgress").hidden = true;
+    controls();
+  }
+}
+$("index").onclick = () => {
+  const file = $("file").value;
+  return index(async () => ({...await post("/api/index", {file}), file}));
+};
+$("upload").onchange = event => {
+  const pdf = event.target.files[0];
+  event.target.value = "";
+  if (!pdf) return;
+  message("indexStatus", "Import du PDF…");
+  state.previous = "";
+  $("conversation").replaceChildren();
+  $("evidence").replaceChildren();
+  return index(() => api("/api/upload", {
+    method:"POST", headers:{"Content-Type":"application/pdf", "X-MaintiDoc-Filename":encodeURIComponent(pdf.name)}, body:pdf
+  }));
+};
+$("file").onchange = () => {
+  state.previous = "";
+  $("conversation").replaceChildren();
+  $("evidence").replaceChildren(node("p", "Les passages, tableaux et images retrouvés apparaîtront ici.", "empty"));
+  message("queryStatus", "");
+  selection();
+};
+function pageLink(item) {
+  const a = node("a", `Page ${item.page} ↗`);
+  a.href = item.page_url;
+  a.target = "_blank";
+  a.rel = "noopener";
+  return a;
+}
+function makeTable(data) {
+  const table = node("table");
+  if (data.headers?.length) {
+    const tr = table.createTHead().insertRow();
+    for (const label of data.headers) tr.append(node("th", label));
+  }
+  const tbody = table.createTBody();
+  const rows = data.rows || [data.cells];
+  rows.forEach((row, i) => {
+    if (i === 0 && data.rows && JSON.stringify(row) === JSON.stringify(data.headers)) return;
+    const tr = tbody.insertRow();
+    for (const cell of row) tr.append(node("td", cell));
+  });
+  const wrap = node("div", undefined, "scroll");
+  wrap.append(table);
+  return wrap;
+}
+function showEvidence(items) {
+  $("evidence").replaceChildren();
+  if (!items.length) $("evidence").append(node("p", "Aucune source retrouvée.", "empty"));
+  for (const item of items) {
+    const article = node("article", undefined, "source");
+    const top = node("div", undefined, "source-top");
+    top.append(node("h3", {image:"Image",table:"Tableau",text:"Passage"}[item.kind]), pageLink(item));
+    article.append(top);
+    if (item.image_url) {
+      const img = node("img");
+      img.src = item.image_url;
+      img.loading = "lazy";
+      img.alt = `Illustration de la page ${item.page}`;
+      img.onerror = () => img.replaceWith(node("p", "Ouvrir la page pour voir l’illustration.", "empty"));
+      article.append(img);
+    } else if (item.table?.rows || item.table?.cells) article.append(makeTable(item.table));
+    else article.append(node("p", item.text, "excerpt"));
+    $("evidence").append(article);
+  }
+}
+$("query").onsubmit = async event => {
+  event.preventDefault();
+  if (state.asking || !active()?.pages) return;
+  const answer = event.submitter?.id !== "search";
+  const question = $("question").value.trim();
+  if (!question) return;
+  const start = performance.now();
+  const description = answer ? "Recherche et génération en cours" : "Recherche en cours";
+  message("queryStatus", `${description}…`);
+  const timer = setInterval(() => message("queryStatus", `${description} · ${((performance.now()-start)/1000).toFixed(1)} s`), 200);
+  state.asking = true;
+  controls();
+  try {
+    const result = await post("/api/search", {question, file:$("file").value, previous:state.previous, answer});
+    state.previous = question;
+    const turn = node("article", undefined, "turn");
+    turn.append(node("p", question, "question"));
+    const text = result.response || (result.status === "ok" ? `${result.evidence.length} sources retrouvées.` :
+      statuses[result.status] || "Aucune source retrouvée.");
+    turn.append(node("p", text, "answer"));
+    if (result.citations.length) {
+      const citations = node("div", undefined, "refs");
+      for (const page of new Map(result.evidence.filter(item => result.citations.includes(item.id))
+        .map(item => [item.page_url, item])).values()) citations.append(pageLink(page));
+      turn.append(citations);
+    }
+    $("conversation").append(turn);
+    $("conversation").scrollTop = $("conversation").scrollHeight;
+    showEvidence(result.evidence);
+    $("question").value = "";
+    const duration = ms => `${(ms/1000).toFixed(2)} s`;
+    message("queryStatus", `Recherche ${duration(result.retrieval_ms)}` +
+      (answer ? ` · Réponse ${duration(result.answer_ms)}` : "") +
+      ` · Total ${duration(result.total_ms)}` +
+      (result.retrieval_reason === "reranker_unavailable_used_rrf" ? " · Fusion RRF seule" : ""));
+  } catch (err) { message("queryStatus", err.message, true); }
+  finally {
+    clearInterval(timer);
+    state.asking = false;
+    controls();
+    $("question").focus();
+  }
+};
+controls();
+refresh().then(() => {
+  if (state.files.length === 1 && !active()?.pages) $("index").click();
+}).catch(err => message("indexStatus", err.message, true));
+</script>
+</body>
+</html>
