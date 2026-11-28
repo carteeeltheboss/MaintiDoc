@@ -2,6 +2,7 @@ import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import makeWASocket, {
   DisconnectReason, downloadMediaMessage, jidNormalizedUser, normalizeMessageContent, useMultiFileAuthState,
 } from "@whiskeysockets/baileys";
@@ -53,14 +54,24 @@ function lock() {
 }
 
 async function search(question, previous = "", image, answer = Boolean(question)) {
-  const response = await fetch(base + "/api/search", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ file: pdf, question, previous, image, answer, general: answer }),
-    signal: AbortSignal.timeout(150_000),
-  });
-  if (!response.ok) throw new Error("MaintiDoc could not answer.");
-  return response.json();
+  const body = JSON.stringify({ file: pdf, question, previous, image, answer, general: answer });
+  for (const wait of [0, 750, 1500, 3000]) {
+    if (wait) await delay(wait);
+    let response;
+    try {
+      response = await fetch(base + "/api/search", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body, signal: AbortSignal.timeout(150_000),
+      });
+    } catch (error) {
+      if (error.cause?.code !== "ECONNREFUSED") throw error;
+      continue;
+    }
+    if (response.ok) return response.json();
+    if (![502, 503, 504].includes(response.status)) break;
+    await response.body?.cancel();
+  }
+  throw new Error("MaintiDoc could not answer.");
 }
 
 export function imageReferences(result, question, image) {
@@ -187,6 +198,7 @@ async function run() {
     await appendFile(seenPath, key.id + "\n", "utf8");
     await status("connected", "received");
     console.log("Question received. Searching your PDF...");
+    let sending = false;
     try {
       let image;
       if (media) {
@@ -199,6 +211,7 @@ async function run() {
       const context = previous && Date.now() - previous.at < 86_400_000 ? previous.question : "";
       const result = await search(question, context, image);
       const answer = formatReply(result, image);
+      sending = true;
       await socket.sendMessage(chat, { text: `${replyPrefix}\n${answer}` });
       const references = imageReferences(result, question, image);
       let attachments = 0;
@@ -220,6 +233,11 @@ async function run() {
     } catch {
       await status("connected", "failed");
       console.log("MaintiDoc could not process that message.");
+      if (!sending) {
+        try {
+          await socket.sendMessage(chat, { text: `${replyPrefix}\nLe traitement a échoué. Réessayez dans un instant.` });
+        } catch {}
+      }
     }
   }
 
