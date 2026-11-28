@@ -70,13 +70,13 @@ L’ingestion prépare les preuves et leur provenance. Le workflow traite ensuit
 | Ticket | Statut | Dépendance et résultat attendu |
 | --- | --- | --- |
 | [1 · Industrialiser le stockage vectoriel](ticket1.md) | VALIDATED | Périmètre stockage. Suite existante de 27 tests rejouée, redémarrage compris. Validation sémantique et corpus réel en attente. |
-| [2 · Améliorer la recherche multimodale](ticket2.md) | IMPLEMENTED — EXTERNAL VALIDATION PENDING | Six variantes et mesures par phase disponibles. Le [manifeste CPU](ticket2-manifest.json) reste soumis à accord pour les modèles et l’OCR réels. |
-| [3 · Ajouter l’orchestration agentique](ticket3.md) | PARTIALLY IMPLEMENTED — EXTERNAL DEPENDENCY MISSING | Workflow Python testé sur PostgreSQL. Adaptateur livré, LangGraph réel et fournisseur LLM à qualifier. |
-| [4 · Connecter MCP](ticket4.md) | PARTIALLY IMPLEMENTED — EXTERNAL DEPENDENCY MISSING | Services, autorisation opérateur, audit et reprise vérifiés avec PostgreSQL. Découverte et appels MCP réels en attente du SDK. |
+| [2 · Améliorer la recherche multimodale](ticket2.md) | IMPLEMENTED — EXTERNAL VALIDATION PENDING | Six variantes et mesures par phase disponibles. Modèles CPU et OCR installés et testés sur entrées minimales. Pertinence et corpus réel à qualifier. |
+| [3 · Ajouter l’orchestration agentique](ticket3.md) | IMPLEMENTED — EXTERNAL VALIDATION PENDING | LangGraph installé et initialisé. Endpoint et modèle LLM local à configurer, parcours réel à qualifier. |
+| [4 · Connecter MCP](ticket4.md) | IMPLEMENTED — EXTERNAL VALIDATION PENDING | Services et approbation testés sur PostgreSQL. SDK MCP installé, qualification du transport stdio en attente. |
 
 Le ticket 1 définit une référence reproductible à partir de laquelle le ticket 2 pourra mesurer ses changements. Le ticket 3 orchestre le contrat de retrieval validé. Le ticket 4 ajoute des outils métier au graphe et sécurise la frontière d’écriture. Les notes des tickets 2 à 4 couvrent leur préparation et seront détaillées à l’ouverture de chaque phase. Le fine-tuning, l’évaluation exhaustive, la gouvernance avancée et le déploiement final restent hors périmètre.
 
-Les statuts du suivi distinguent `VALIDATED`, `IN PROGRESS`, `IMPLEMENTED — EXTERNAL VALIDATION PENDING`, `PARTIALLY IMPLEMENTED — EXTERNAL DEPENDENCY MISSING` et `BLOCKED`. Le plan de reprise est dans [FINAL_VALIDATION.md](FINAL_VALIDATION.md).
+Les statuts du suivi distinguent `VALIDATED`, `IN PROGRESS`, `IMPLEMENTED — EXTERNAL VALIDATION PENDING`, `PARTIALLY IMPLEMENTED — EXTERNAL DEPENDENCY MISSING` et `BLOCKED`. Le [guide d’activation et de validation](FINAL_VALIDATION.md) détaille le verrou CPU, les résultats des tests et la configuration du serveur local. Déposer les PDF autorisés dans `data/manuals/`, un dossier exclu de Git.
 
 ## Architecture exécutée hors ligne
 
