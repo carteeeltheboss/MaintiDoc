@@ -71,6 +71,9 @@ table{border-collapse:collapse;font-size:13px;width:100%;min-width:220px}
 td,th{border:1px solid var(--line);padding:5px 7px;text-align:left;vertical-align:top}
 th{background:var(--soft)}
 .error{color:#8d3028}
+.whatsapp{margin-top:20px}
+.whatsapp summary{font-size:16px}
+.whatsapp code{overflow-wrap:anywhere}
 @media(max-width:780px){.grid{grid-template-columns:1fr}.shell{padding-inline:15px}main.shell{padding-block:23px}.panel{padding:15px}.library-row{grid-template-columns:1fr 1fr}.library-row > div:first-child{grid-column:span 2}}
 </style>
 </head>
@@ -120,6 +123,12 @@ th{background:var(--soft)}
       <div id="evidence"><p class="empty">Les passages, tableaux et images retrouvés apparaîtront ici.</p></div>
     </section>
   </div>
+  <details class="panel whatsapp">
+    <summary>WhatsApp <span id="whatsappStatus" class="empty" role="status"></span></summary>
+    <p id="whatsappSetup">Ajoutez les paramètres Cloud API dans le fichier local <code>.env</code>.</p>
+    <p>Dans Meta, abonnez le webhook <code>/webhooks/whatsapp</code> au champ <code>messages</code> avec une URL HTTPS autorisée.</p>
+    <p>Les numéros autorisés peuvent interroger le PDF. <code>/historique &lt;équipement&gt;</code> et <code>/tickets &lt;équipement&gt;</code> sont en lecture seule.</p>
+  </details>
 </main>
 <script>
 "use strict";
@@ -377,6 +386,16 @@ updateMode();
 refresh().then(() => {
   if (state.files.length === 1 && !active()?.pages) $("index").click();
 }).catch(err => message("indexStatus", err.message, true));
+api("/api/whatsapp/status").then(info => {
+  const labels = {configuration_required:"Configuration requise", inbox_unavailable:"Boîte de réception indisponible",
+    configured:"Configuré · en attente d’un envoi", cloud_accepted:"Cloud API · envoi accepté"};
+  $("whatsappStatus").textContent = "· " + (labels[info.status] || "Statut inconnu");
+  if (info.fields?.length) {
+    $("whatsappSetup").textContent = "Renseignez dans .env, puis redémarrez MaintiDoc · " + info.fields.join(", ");
+  } else if (info.document) {
+    $("whatsappSetup").textContent = `PDF · ${info.document} · ${info.counts?.sent || 0} envoi(s) accepté(s)`;
+  }
+}).catch(() => { $("whatsappStatus").textContent = "· Statut indisponible"; });
 </script>
 </body>
 </html>

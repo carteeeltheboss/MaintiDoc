@@ -34,6 +34,7 @@ from .pdf import MAX_PDF_BYTES, InvalidPdf, read_pdf
 from .providers import ProviderConfig
 from .retrieval import identifiers, retrieve
 from .workflow import Analysis, Workflow
+from .whatsapp import WEBHOOK, WhatsAppChannel
 
 ROOT = Path.cwd().resolve()
 DATA = ROOT / "data"
@@ -283,12 +284,18 @@ def page_context(items):
 
 
 def decode_query_image(value):
-    from PIL import Image, ImageOps
-
     if not isinstance(value, str):
         raise ValueError("Image de requête invalide.")
     try:
-        data = b64decode(value, validate=True)
+        return validate_query_image(b64decode(value, validate=True))
+    except Base64Error as exc:
+        raise ValueError("Le fichier doit être une image JPG ou PNG lisible.") from exc
+
+
+def validate_query_image(data):
+    from PIL import Image, ImageOps
+
+    try:
         if not data or len(data) > MAX_QUERY_IMAGE_BYTES:
             raise ValueError("Choisissez une image de 8 Mio maximum.")
         with Image.open(BytesIO(data), formats=("JPEG", "PNG")) as image:
@@ -300,7 +307,7 @@ def decode_query_image(value):
                 ImageOps.exif_transpose(image).convert("RGB").save(buffer, format="PNG")
                 return buffer.getvalue()
         return data
-    except (Base64Error, OSError, Image.DecompressionBombError) as exc:
+    except (OSError, Image.DecompressionBombError) as exc:
         raise ValueError("Le fichier doit être une image JPG ou PNG lisible.") from exc
 
 
@@ -425,15 +432,19 @@ async def web_error(_request, exc):
     return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
 
 
+whatsapp = WhatsAppChannel(search_document, validate_query_image)
 app = Starlette(
     routes=[
         Route("/", homepage), Route("/api/library", library), Route("/api/index", start_index, methods=["POST"]),
         Route("/api/upload", upload, methods=["POST"]), Route("/api/jobs/{key}", job_status),
         Route("/api/search", ask, methods=["POST"]), Route("/pdf/{id:uuid}", original_pdf),
         Route("/image/{id:uuid}", original_image),
+        Route("/api/whatsapp/status", whatsapp.status),
+        Route(WEBHOOK, whatsapp.verify), Route(WEBHOOK, whatsapp.receive, methods=["POST"]),
     ],
     middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])],
     exception_handlers={HTTPException: web_error},
+    lifespan=whatsapp.lifespan,
 )
 
 
