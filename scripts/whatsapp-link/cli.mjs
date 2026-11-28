@@ -17,6 +17,12 @@ const seenPath = join(data, "seen");
 const statusPath = join(data, "status.json");
 const lockPath = join(data, "bridge.pid");
 const replyPrefix = "[MaintiDoc]";
+const testQuestions = [
+  "1. Que signifie le code AL-03 et à qui faut-il remonter l’incident ?",
+  "2. Que signifie le code AL-02 et quelles références faut-il consulter ?",
+  "3. À quoi sert le multipathing (MPIO) dans ce SAN ?",
+  "4. Une photo du voyant orange suffit-elle à identifier la cause ? Quelles informations faut-il demander ?",
+];
 
 async function status(state, message) {
   await writeFile(statusPath, JSON.stringify({ state, pid: process.pid, message }) + "\n");
@@ -111,6 +117,7 @@ async function run() {
   let queue = Promise.resolve();
   let attempts = 0;
   let selfTest = process.argv.includes("--self-test");
+  let sendQuestions = process.argv.includes("--send-test-questions");
 
   async function handle(socket, incoming) {
     const { key } = incoming;
@@ -168,12 +175,22 @@ async function run() {
         attempts = 0;
         console.log("Connected. Anyone can send a private message to this number and ask about the manual.");
         await status("connected");
-        if (selfTest) {
+        if (selfTest || sendQuestions) {
+          const questions = sendQuestions;
           selfTest = false;
+          sendQuestions = false;
           const self = jidNormalizedUser(socket.user?.lid || socket.user?.id || "");
           if (self) {
             try {
-              await socket.sendMessage(self, { text: "/md Que signifie le code AL-03 ?" });
+              const text = questions
+                ? `${replyPrefix} Questions de test du PDF SAN\n\n${testQuestions.join("\n\n")}`
+                : "/md Que signifie le code AL-03 ?";
+              const sent = await socket.sendMessage(self, { text });
+              if (questions) {
+                if (!sent?.key?.id) throw new Error("Missing outgoing message ID");
+                await status("connected", "test_questions_sent");
+                console.log("Four test questions sent to Message Yourself.");
+              }
             } catch {
               await status("connected", "test_send_failed");
             }
