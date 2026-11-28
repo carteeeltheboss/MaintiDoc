@@ -1,7 +1,7 @@
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import makeWASocket, {
   DisconnectReason, downloadMediaMessage, jidNormalizedUser, normalizeMessageContent, useMultiFileAuthState,
 } from "@whiskeysockets/baileys";
@@ -65,6 +65,34 @@ async function ask(question, previous, image) {
   return pages.length ? `${text.slice(0, 3000)}\n\nSource · ${pdf.split("/").at(-1)} · p. ${pages.join(", ")}` : text;
 }
 
+export async function routeDirectMessage(socket, me, incoming) {
+  const { key } = incoming;
+  const chat = jidNormalizedUser(key?.remoteJid || "");
+  if (!key?.id || !/@(s\.whatsapp\.net|lid)$/.test(chat)) return;
+  const own = [socket.user?.id, socket.user?.lid, me?.id, me?.lid].filter(Boolean).map(jidNormalizedUser);
+  let self = own.includes(chat);
+  if (key.fromMe && !self) {
+    const mappings = socket.signalRepository.lidMapping;
+    const mapped = chat.endsWith("@lid") ? await mappings.getPNForLID(chat) : await mappings.getLIDForPN(chat);
+    self = Boolean(mapped && own.includes(jidNormalizedUser(mapped)));
+    if (!self) return;
+  }
+
+  const content = normalizeMessageContent(incoming.message);
+  const media = content?.imageMessage;
+  const caption = (media?.caption ?? content?.conversation ?? content?.extendedTextMessage?.text ?? "").trim();
+  if (caption.startsWith(replyPrefix)) return;
+  const question = caption.replace(/^\/md(?:\s+|$)/i, "").trim();
+  if ((!media && !question) || question.length > 2000) return;
+  if (self && !media && !/^\/md\s+\S/i.test(caption) && !question.endsWith("?")) return;
+  if (media && !["image/jpeg", "image/png"].includes(media.mimetype)) return;
+
+  const alternate = jidNormalizedUser(key.remoteJidAlt || "");
+  const contact = self ? own[0] : chat.endsWith("@lid") && alternate.endsWith("@s.whatsapp.net") &&
+    !own.includes(alternate) ? alternate : chat;
+  return { chat, contact, content, media, question };
+}
+
 async function run() {
   await mkdir(data, { recursive: true });
   lock();
@@ -78,7 +106,8 @@ async function run() {
     if (error.code !== "ENOENT") throw error;
     return "";
   })).split("\n"));
-  let previous = "";
+  const conversations = new Map();
+  const started = Math.floor(Date.now() / 1000);
   let queue = Promise.resolve();
   let attempts = 0;
   let selfTest = process.argv.includes("--self-test");
@@ -86,25 +115,9 @@ async function run() {
   async function handle(socket, incoming) {
     const { key } = incoming;
     if (!key?.id || seen.has(key.id)) return;
-    const content = normalizeMessageContent(incoming.message);
-    const media = content?.imageMessage;
-    const caption = (media?.caption ?? content?.conversation ?? content?.extendedTextMessage?.text ?? "").trim();
-    if (caption.startsWith(replyPrefix)) return;
-    const command = /^\/md\s+\S/i.test(caption);
-    const question = caption.replace(/^\/md(?:\s+|$)/i, "").trim();
-    if ((!media && !command && !question.endsWith("?")) || question.length > 2000) return;
-    if (media && !["image/jpeg", "image/png"].includes(media.mimetype)) return;
-
-    const own = [socket.user?.id, socket.user?.lid, state.creds.me?.id, state.creds.me?.lid]
-      .filter(Boolean).map(jidNormalizedUser);
-    const chat = jidNormalizedUser(key.remoteJid || "");
-    if (!/@(s\.whatsapp\.net|lid)$/.test(chat)) return;
-    if (!own.includes(chat)) {
-      if (!key.fromMe) return;
-      const mappings = socket.signalRepository.lidMapping;
-      const mapped = chat.endsWith("@lid") ? await mappings.getPNForLID(chat) : await mappings.getLIDForPN(chat);
-      if (!mapped || !own.includes(jidNormalizedUser(mapped))) return;
-    }
+    const request = await routeDirectMessage(socket, state.creds.me, incoming);
+    if (!request) return;
+    const { chat, contact, content, media, question } = request;
     seen.add(key.id);
     await appendFile(seenPath, key.id + "\n", "utf8");
     await status("connected", "received");
@@ -117,11 +130,17 @@ async function run() {
         if (bytes.length > maxImage) throw new Error("Image exceeds 8 MiB.");
         image = bytes.toString("base64");
       }
-      const answer = await ask(question, previous, image);
-      if (question) previous = question;
+      const previous = conversations.get(contact);
+      const context = previous && Date.now() - previous.at < 86_400_000 ? previous.question : "";
+      const answer = await ask(question, context, image);
       await socket.sendMessage(chat, { text: `${replyPrefix}\n${answer}` });
+      if (question) {
+        conversations.delete(contact);
+        conversations.set(contact, { question, at: Date.now() });
+        if (conversations.size > 256) conversations.delete(conversations.keys().next().value);
+      }
       await status("connected", "answered");
-      console.log("MaintiDoc replied in Message Yourself.");
+      console.log("MaintiDoc replied in the originating private chat.");
     } catch {
       await status("connected", "failed");
       console.log("MaintiDoc could not process that message.");
@@ -134,9 +153,8 @@ async function run() {
     socket.ev.on("creds.update", saveCreds);
     socket.ev.on("messages.upsert", ({ type, messages }) => {
       for (const message of messages) {
-        if (type !== "notify" && !(type === "append" && Number(message.messageTimestamp) * 1000 >= Date.now() - 300_000)) {
-          continue;
-        }
+        const timestamp = Number(message.messageTimestamp);
+        if ((timestamp && timestamp < started) || (type !== "notify" && !(type === "append" && timestamp >= started))) continue;
         queue = queue.then(() => handle(socket, message)).catch(() => console.log("Message processing failed."));
       }
     });
@@ -148,7 +166,7 @@ async function run() {
       }
       if (connection === "open") {
         attempts = 0;
-        console.log("Connected. In Message Yourself, send: /md Que signifie le code AL-03 ?");
+        console.log("Connected. Anyone can send a private message to this number and ask about the manual.");
         await status("connected");
         if (selfTest) {
           selfTest = false;
@@ -176,7 +194,9 @@ async function run() {
   connect();
 }
 
-run().catch(error => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  run().catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}
