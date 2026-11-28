@@ -1,10 +1,14 @@
 """Local document workspace. Serve with python -m maintidoc.web."""
 
 from argparse import ArgumentParser
+from base64 import b64decode
+from binascii import Error as Base64Error
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from functools import lru_cache
+from io import BytesIO
+import json
 from os import walk
 from pathlib import Path
 import re
@@ -39,6 +43,8 @@ JOBS_LOCK = Lock()
 MODEL_LOCK = Lock()
 IMAGE_TYPES = {"png": "image/png", "jpeg": "image/jpeg", "jpg": "image/jpeg",
                "gif": "image/gif", "webp": "image/webp", "bmp": "image/bmp"}
+MAX_QUERY_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_SEARCH_BODY = 4 * ((MAX_QUERY_IMAGE_BYTES + 2) // 3) + 32 * 1024
 
 
 def local_path(value: str) -> Path:
@@ -249,7 +255,56 @@ class DocumentAnswer:
             self.elapsed_ms += (perf_counter() - started) * 1000
 
 
-def search_document(name: str, query: str, previous: str, answer: bool):
+def page_context(items):
+    images = [item.asset_id for item in items if item.asset_id]
+    if not images:
+        return {}
+    with connect() as conn:
+        rows = conn.execute("""
+            SELECT i.id AS image_id, nearby.kind, nearby.text_content
+            FROM content_items i
+            CROSS JOIN LATERAL (
+                SELECT DISTINCT ON (c.kind) c.kind, c.text_content
+                FROM content_items c
+                WHERE c.revision_id=i.revision_id AND c.page=i.page AND c.modality='text'
+                ORDER BY c.kind,
+                  (c.metadata->>'linked_image_key' IS NOT DISTINCT FROM i.element_key) DESC,
+                  abs((c.metadata->'bbox'->>1)::float - (i.metadata->'bbox'->>3)::float) NULLS LAST,
+                  c.id
+            ) nearby
+            WHERE i.id=ANY(%s::uuid[])
+        """, (images,)).fetchall()
+    context = {}
+    for row in rows:
+        context.setdefault(row["image_id"], []).append({
+            "kind": row["kind"], "text": row["text_content"][:800],
+        })
+    return context
+
+
+def decode_query_image(value):
+    from PIL import Image, ImageOps
+
+    if not isinstance(value, str):
+        raise ValueError("Image de requête invalide.")
+    try:
+        data = b64decode(value, validate=True)
+        if not data or len(data) > MAX_QUERY_IMAGE_BYTES:
+            raise ValueError("Choisissez une image de 8 Mio maximum.")
+        with Image.open(BytesIO(data), formats=("JPEG", "PNG")) as image:
+            if image.width * image.height > 16_000_000:
+                raise ValueError("L’image dépasse 16 mégapixels.")
+            image.load()
+            if image.getexif().get(274, 1) != 1:
+                buffer = BytesIO()
+                ImageOps.exif_transpose(image).convert("RGB").save(buffer, format="PNG")
+                return buffer.getvalue()
+        return data
+    except (Base64Error, OSError, Image.DecompressionBombError) as exc:
+        raise ValueError("Le fichier doit être une image JPG ou PNG lisible.") from exc
+
+
+def search_document(name: str, query: str, previous: str, answer: bool, query_image=None):
     path = local_path(name)
     start = perf_counter()
     checksum = read_pdf(path).checksum
@@ -259,7 +314,7 @@ def search_document(name: str, query: str, previous: str, answer: bool):
         raise HTTPException(409, "Indexez ce PDF avant de poser une question.")
     name = row["source_key"]
     search_query = query
-    if previous and not identifiers(query) and len(query.split()) <= 12:
+    if query and previous and not identifiers(query) and len(query.split()) <= 12:
         search_query = f"{previous[:650]}\n{query}"[:2000]
     last = None
     search_time = 0
@@ -271,12 +326,14 @@ def search_document(name: str, query: str, previous: str, answer: bool):
             local = providers()
             with connect() as conn:
                 last = retrieve(
-                    conn, search_query, source_key=name, mode="hybrid", text=local.text, image=local.image,
-                    rerank=local.reranker, branch_limit=10, evidence_limit=6, rerank_limit=8,
+                    conn, search_query, source_key=name, mode="hybrid" if query else "visual",
+                    text=local.text, image=local.image, query_image=query_image,
+                    rerank=local.reranker if query else None, branch_limit=10, evidence_limit=6, rerank_limit=8,
                 )
         search_time += (perf_counter()-began)*1000
         return last
 
+    answer = answer and bool(query)
     backend = language_backend() if answer else None
     if backend:
         language = DocumentAnswer(backend, previous)
@@ -288,8 +345,8 @@ def search_document(name: str, query: str, previous: str, answer: bool):
         search(query, "hybrid")
         response, citations, answer_ms = None, [], 0
         status, error = ("unavailable", "provider_unavailable") if answer else (last.status, last.reason)
-    elapsed = round((perf_counter()-start)*1000)
     evidence = []
+    related = page_context(last.evidence) if last else {}
     for item in last.evidence if last else []:
         ref = item.citation
         evidence.append({
@@ -298,10 +355,15 @@ def search_document(name: str, query: str, previous: str, answer: bool):
                       "cells": item.metadata.get("cells")} if ref.kind == "table" else None,
             "page_url": f"/pdf/{ref.revision_id}#page={ref.page}",
             "image_url": f"/image/{ref.content_id}" if item.asset_id else None,
+            "image_cosine": item.scores.get("visual_upload"),
+            "text_image_cosine": item.scores.get("visual"),
+            "page_context": related.get(item.asset_id, []),
         })
     return {
         "status": status, "error": error, "response": response, "citations": citations,
-        "evidence": evidence, "retrieval_ms": round(search_time), "answer_ms": answer_ms, "total_ms": elapsed,
+        "evidence": evidence, "retrieval_ms": round(search_time), "answer_ms": answer_ms,
+        "total_ms": round((perf_counter()-start)*1000),
+        "branches": list(last.rankings) if last else [],
         "retrieval_reason": last.reason if last else None,
     }
 
@@ -311,12 +373,25 @@ async def ask(request):
 
     check_origin(request)
     try:
-        body = await request.json()
-        query, name = body["question"], body["file"]
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > MAX_SEARCH_BODY:
+                raise HTTPException(413, "La requête dépasse la limite de taille.")
+            raw.extend(chunk)
+        body = json.loads(raw)
+        if not isinstance(body, dict):
+            raise ValueError("Requête de recherche invalide.")
+        query, name = body.get("question", ""), body["file"]
         previous = body.get("previous", "")
-        if not all(isinstance(v, str) for v in (query, name, previous)) or not 1 <= len(query.strip()) <= 2000:
-            raise ValueError("Saisissez une question de 1 à 2 000 caractères.")
-        result = await run_in_threadpool(search_document, name, query.strip(), previous[:1000], body.get("answer") is True)
+        if not all(isinstance(v, str) for v in (query, name, previous)) or len(query.strip()) > 2000:
+            raise ValueError("La question doit contenir au maximum 2 000 caractères.")
+        uploaded = body.get("image")
+        if uploaded is None and not query.strip():
+            raise ValueError("Saisissez une question ou ajoutez une image.")
+        image = await run_in_threadpool(decode_query_image, uploaded) if uploaded is not None else None
+        result = await run_in_threadpool(
+            search_document, name, query.strip(), previous[:1000], body.get("answer") is True, image,
+        )
         return JSONResponse(result)
     except (KeyError, TypeError, ValueError) as exc:
         raise HTTPException(400, str(exc)) from exc

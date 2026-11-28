@@ -116,7 +116,8 @@ def fuse_rankings(rankings: dict[str, list[dict]], *, k: int = 60) -> list[Evide
     # Only link a caption/OCR hit to a figure when the actual figure is also a candidate.
     visual = {
         (hit["document_id"], hit["revision_id"], hit["content_id"]): hit
-        for hit in rankings.get("visual", [])
+        for branch in ("visual", "visual_upload")
+        for hit in rankings.get(branch, [])
     }
     representatives = {}
     members = defaultdict(dict)
@@ -161,9 +162,9 @@ def retrieve(
     conn, query: str, *, text: TextEmbedder | None = None, image: ImageEmbedder | None = None,
     mode="lexical", source_key=None, synthetic=None, branch_limit=10, evidence_limit=5,
     rrf_k=60, rerank: Callable[[str, list[str]], Sequence[float]] | None = None,
-    min_cosine: float | None = None, rerank_limit: int = 12,
+    min_cosine: float | None = None, rerank_limit: int = 12, query_image: bytes | None = None,
 ) -> RetrievalResult:
-    if not query.strip() or len(query) > 2000:
+    if (not query.strip() and not (query_image and mode == "visual")) or len(query) > 2000:
         raise ValueError("Expected a question of 1 to 2000 characters")
     if not 1 <= evidence_limit <= branch_limit <= 100 or not 1 <= rerank_limit <= 100:
         raise ValueError("Invalid evidence, branch or reranking limit")
@@ -172,7 +173,15 @@ def retrieve(
     if mode not in ROUTES:
         raise ValueError("Unknown retrieval mode")
     branches = ROUTES[mode]
-    if ("dense" in branches and text is None) or ("visual" in branches and image is None):
+    if query_image is not None:
+        if "visual" not in branches or not query_image:
+            raise ValueError("An image query requires visual or hybrid retrieval")
+        if not query.strip():
+            branches = tuple(branch for branch in branches if branch != "visual")
+        branches = (*branches, "visual_upload")
+    if ("dense" in branches and text is None) or (
+        ("visual" in branches or "visual_upload" in branches) and image is None
+    ):
         raise ValueError("This mode requires the corresponding embedding providers")
     if (text and text.profile.modality != "text") or (image and image.profile.modality != "image"):
         raise ValueError("Provider modality mismatch")
@@ -196,6 +205,10 @@ def retrieve(
         started = perf_counter()
         vectors["visual"] = (image.profile, image.encode_query(query))
         phase_ms["visual_embedding"] = (perf_counter() - started) * 1000
+    if "visual_upload" in branches:
+        started = perf_counter()
+        vectors["visual_upload"] = (image.profile, image.encode_image(query_image))
+        phase_ms["visual_upload_embedding"] = (perf_counter() - started) * 1000
     if not vectors:
         embedding_mode = "none"
     else:
@@ -222,8 +235,11 @@ def retrieve(
     if codes and "lexical" in branches:
         matched = {code for hit in rankings["lexical"] for code in hit["exact_codes"]}
         if not codes <= matched:
+            visual_matches = fuse_rankings(
+                {"visual_upload": rankings.get("visual_upload", [])}, k=rrf_k,
+            )[:evidence_limit]
             return RetrievalResult(
-                "insufficient_evidence", "no_exact_identifier", rankings, [], embedding_mode,
+                "insufficient_evidence", "no_exact_identifier", rankings, visual_matches, embedding_mode,
                 profile_ids, reranker_revision, phase_ms,
             )
     generic = set(re.findall(r"\w+", query.casefold()))
@@ -278,4 +294,9 @@ def retrieve(
                                    if not selected[i].exact_codes & codes), None)
                 if replacement is not None and expendable is not None:
                     selected[expendable] = replacement
+        best_upload = next((item for item in ordered if item.ranks.get("visual_upload") == 1), None)
+        if best_upload is not None and best_upload not in selected:
+            replacement = next((i for i in reversed(range(len(selected))) if selected[i].asset_id), None)
+            if replacement is not None:
+                selected[replacement] = best_upload
     return RetrievalResult("ok", reason, rankings, selected, embedding_mode, profile_ids, reranker_revision, phase_ms)

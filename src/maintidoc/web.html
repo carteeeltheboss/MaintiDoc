@@ -39,6 +39,13 @@ progress{width:100%;height:9px;accent-color:var(--accent);display:block;margin-t
 .section-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px}
 textarea{display:block;resize:vertical;min-height:86px}
 .controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.modes{margin:0 0 13px;padding:0;border:0;display:flex;gap:8px;flex-wrap:wrap}
+.modes label{display:flex;align-items:center;gap:5px;margin:0;padding:5px 9px;border:1px solid var(--line);border-radius:7px;cursor:pointer}
+.modes label:has(:checked){background:var(--soft);border-color:#9cbbb3}
+.modes input{margin:0;accent-color:var(--accent)}
+.image-input{margin-top:12px}
+.image-input input{display:block;max-width:100%;font:inherit;font-size:14px}
+.image-input img{max-width:160px;max-height:105px;display:block;margin-top:8px;border-radius:6px}
 .turn{border-top:1px solid var(--line);padding:14px 0;overflow-wrap:anywhere}
 .turn:first-child{border-top:0}
 .question{font-weight:650;margin-bottom:8px}
@@ -54,6 +61,10 @@ a{color:var(--accent);font-weight:650;text-underline-offset:3px}
 .source-top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
 .source-top a{white-space:nowrap;font-size:13px}
 .source img{display:block;max-width:100%;max-height:350px;margin:auto;object-fit:contain}
+.similarity{margin:6px 0;font-size:13px;color:var(--accent);font-variant-numeric:tabular-nums}
+details{margin-top:8px;font-size:13px}
+summary{cursor:pointer;color:var(--accent);font-weight:650}
+details p{white-space:pre-wrap;margin-top:6px}
 .excerpt{font-size:14px;max-height:250px;overflow:auto}
 .scroll{overflow:auto;max-height:290px}
 table{border-collapse:collapse;font-size:13px;width:100%;min-width:220px}
@@ -81,8 +92,22 @@ th{background:var(--soft)}
       <div class="section-head"><h2 id="questionTitle">Questions</h2></div>
       <div id="conversation" aria-live="polite"></div>
       <form id="query">
-        <label for="question">Votre question</label>
-        <textarea id="question" maxlength="2000" required placeholder="Que signifie cette alarme ?"></textarea>
+        <fieldset class="modes">
+          <legend class="label">Mode de recherche</legend>
+          <label><input type="radio" name="query-mode" value="text" checked> Texte</label>
+          <label><input type="radio" name="query-mode" value="image"> Image</label>
+          <label><input type="radio" name="query-mode" value="combined"> Texte + image</label>
+        </fieldset>
+        <div id="textInput">
+          <label for="question">Votre question</label>
+          <textarea id="question" maxlength="2000" required placeholder="Que signifie cette alarme ?"></textarea>
+        </div>
+        <div class="image-input" id="imageInput" hidden>
+          <label for="queryImage">Image de requête (JPG ou PNG, 8 Mio max.)</label>
+          <input id="queryImage" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png">
+          <img id="queryPreview" alt="Image de requête" hidden>
+          <p class="status" id="imageHelp"></p>
+        </div>
         <div class="controls">
           <button class="primary" id="answer" type="submit">Obtenir une réponse</button>
           <button id="search" type="submit">Rechercher</button>
@@ -121,13 +146,18 @@ function post(url, body) {
   return api(url, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
 }
 function active() { return state.files.find(file => file.file === $("file").value); }
+function mode() { return document.querySelector('input[name="query-mode"]:checked').value; }
 function controls() {
   const selected = active();
+  const visualOnly = mode() === "image";
+  const imageNeeded = mode() !== "text";
+  const imageMissing = imageNeeded && !$("queryImage").files.length;
   $("index").disabled = !selected || state.indexing;
   $("upload").disabled = state.indexing;
   $("file").disabled = state.indexing || state.asking || !state.files.length;
-  $("answer").disabled = state.asking || !selected?.pages || !state.llm;
-  $("search").disabled = state.asking || !selected?.pages;
+  $("answer").hidden = visualOnly;
+  $("answer").disabled = state.asking || !selected?.pages || !state.llm || imageMissing || visualOnly;
+  $("search").disabled = state.asking || !selected?.pages || imageMissing;
 }
 function message(id, text, failed=false) {
   $(id).textContent = text;
@@ -207,6 +237,38 @@ $("file").onchange = () => {
   message("queryStatus", "");
   selection();
 };
+function updateMode() {
+  const visualOnly = mode() === "image";
+  const hasImage = mode() !== "text";
+  $("textInput").hidden = visualOnly;
+  $("question").required = !visualOnly;
+  $("imageInput").hidden = !hasImage;
+  $("queryImage").required = hasImage;
+  message("imageHelp", visualOnly ? "Recherche par ressemblance visuelle." :
+    "Recherche par ressemblance visuelle. Les réponses utilisent le texte et les tableaux du PDF.");
+  controls();
+}
+let previewUrl;
+$("queryImage").onchange = () => {
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  const selected = $("queryImage").files[0];
+  $("queryPreview").hidden = !selected;
+  if (selected) {
+    previewUrl = URL.createObjectURL(selected);
+    $("queryPreview").src = previewUrl;
+  }
+  controls();
+};
+document.querySelectorAll('input[name="query-mode"]').forEach(input => input.onchange = updateMode);
+function readQueryImage(file) {
+  if (!file || file.size > 8 * 1024 * 1024) throw new Error("Choisissez une image de 8 Mio maximum.");
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(",", 2)[1]);
+    reader.onerror = () => reject(new Error("Impossible de lire l’image."));
+    reader.readAsDataURL(file);
+  });
+}
 function pageLink(item) {
   const a = node("a", `Page ${item.page} ↗`);
   a.href = item.page_url;
@@ -246,6 +308,20 @@ function showEvidence(items) {
       img.alt = `Illustration de la page ${item.page}`;
       img.onerror = () => img.replaceWith(node("p", "Ouvrir la page pour voir l’illustration.", "empty"));
       article.append(img);
+      if (item.image_cosine != null) {
+        article.append(node("p", `Cosinus image–image · ${item.image_cosine.toFixed(3)}`, "similarity"));
+      }
+      if (item.text_image_cosine != null) {
+        article.append(node("p", `Cosinus texte–image · ${item.text_image_cosine.toFixed(3)}`, "similarity"));
+      }
+      if (item.page_context?.length) {
+        const context = node("details");
+        context.append(node("summary", "Passage et tableau sur la même page"));
+        for (const near of item.page_context) {
+          context.append(node("p", (near.kind === "table" ? "Tableau · " : "Passage · ") + near.text));
+        }
+        article.append(context);
+      }
     } else if (item.table?.rows || item.table?.cells) article.append(makeTable(item.table));
     else article.append(node("p", item.text, "excerpt"));
     $("evidence").append(article);
@@ -254,9 +330,10 @@ function showEvidence(items) {
 $("query").onsubmit = async event => {
   event.preventDefault();
   if (state.asking || !active()?.pages) return;
-  const answer = event.submitter?.id !== "search";
-  const question = $("question").value.trim();
-  if (!question) return;
+  const kind = mode();
+  const answer = kind !== "image" && event.submitter?.id !== "search";
+  const question = kind === "image" ? "" : $("question").value.trim();
+  if (!question && kind !== "image") return;
   const start = performance.now();
   const description = answer ? "Recherche et génération en cours" : "Recherche en cours";
   message("queryStatus", `${description}…`);
@@ -264,10 +341,12 @@ $("query").onsubmit = async event => {
   state.asking = true;
   controls();
   try {
-    const result = await post("/api/search", {question, file:$("file").value, previous:state.previous, answer});
-    state.previous = question;
+    const body = {question, file:$("file").value, previous:state.previous, answer};
+    if (kind !== "text") body.image = await readQueryImage($("queryImage").files[0]);
+    const result = await post("/api/search", body);
+    if (question) state.previous = question;
     const turn = node("article", undefined, "turn");
-    turn.append(node("p", question, "question"));
+    turn.append(node("p", question || $("queryImage").files[0]?.name || "Recherche par image", "question"));
     const text = result.response || (result.status === "ok" ? `${result.evidence.length} sources retrouvées.` :
       statuses[result.status] || "Aucune source retrouvée.");
     turn.append(node("p", text, "answer"));
@@ -291,10 +370,10 @@ $("query").onsubmit = async event => {
     clearInterval(timer);
     state.asking = false;
     controls();
-    $("question").focus();
+    if (kind !== "image") $("question").focus();
   }
 };
-controls();
+updateMode();
 refresh().then(() => {
   if (state.files.length === 1 && !active()?.pages) $("index").click();
 }).catch(err => message("indexStatus", err.message, true));
