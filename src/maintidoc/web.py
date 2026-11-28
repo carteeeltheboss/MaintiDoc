@@ -33,7 +33,7 @@ from .ocr import OcrSettings
 from .pdf import MAX_PDF_BYTES, InvalidPdf, read_pdf
 from .providers import ProviderConfig
 from .retrieval import identifiers, retrieve
-from .workflow import Analysis, Workflow
+from .workflow import Analysis, ProviderUnavailable, Workflow
 from .whatsapp import WEBHOOK, WhatsAppChannel
 
 ROOT = Path.cwd().resolve()
@@ -355,7 +355,43 @@ def expand_native_passages(conn, evidence):
             item.text = snippets[item.citation.content_id]
 
 
-def search_document(name: str, query: str, previous: str, answer: bool, query_image=None):
+def reference_images(evidence, citations, query, response):
+    if not evidence:
+        return []
+    pages = sorted({item.citation.page for item in evidence if str(item.citation.content_id) in citations})
+    numbers = sorted({int(value) for value in re.findall(
+        r"\bfig(?:ure)?\s*[-‐‑–—]?\s*([0-9]{1,4})\b", f"{query} {response or ''}", re.IGNORECASE,
+    )})
+    if not (pages or numbers):
+        return []
+    revision = evidence[0].citation.revision_id
+    with connect() as conn:
+        rows = conn.execute("""
+            WITH captions AS (
+                SELECT id, page, (metadata->'bbox'->>1)::float AS top,
+                       substring(text_content FROM '(?i)^[[:space:]]*fig(?:ure)?[ -]*([0-9]{1,4})[[:space:]]*:')::int AS figure
+                FROM content_items WHERE revision_id=%s AND kind='text'
+            )
+            SELECT i.id, i.page, label.figure, coalesce(label.figure=ANY(%s::int[]), false) AS named
+            FROM content_items i
+            LEFT JOIN LATERAL (
+                SELECT figure FROM captions WHERE page=i.page AND figure IS NOT NULL
+                ORDER BY abs(top-(i.metadata->'bbox'->>3)::float), id LIMIT 1
+            ) label ON true
+            WHERE i.revision_id=%s AND i.kind='image'
+              AND i.metadata->>'ext' IN ('png','jpg','jpeg')
+              AND (label.figure=ANY(%s::int[]) OR i.page=ANY(%s::int[]))
+            ORDER BY named DESC, i.page, i.id
+            LIMIT 2
+        """, (revision, numbers, revision, numbers, pages)).fetchall()
+    named = [row for row in rows if row["named"]]
+    return [{
+        "id": str(row["id"]), "page": row["page"], "image_url": f"/image/{row['id']}",
+        "figure": f"FIG-{row['figure']:02}" if row["figure"] is not None else None,
+    } for row in (named or rows[:1])]
+
+
+def search_document(name: str, query: str, previous: str, answer: bool, query_image=None, general=False):
     path = local_path(name)
     start = perf_counter()
     checksum = read_pdf(path).checksum
@@ -395,9 +431,21 @@ def search_document(name: str, query: str, previous: str, answer: bool, query_im
         search(query, "hybrid")
         response, citations, answer_ms = None, [], 0
         status, error = ("unavailable", "provider_unavailable") if answer else (last.status, last.reason)
+    if (general and backend and (status == "insufficient_evidence" or error == "invalid_provider_output")
+            and query_image is None
+            and (not last or last.reason != "no_exact_identifier")):
+        began = perf_counter()
+        try:
+            general_text = backend.general_reply(query, path.name, context)
+        except (ProviderUnavailable, ValueError, KeyError, IndexError, TypeError):
+            general_text = None
+        if general_text:
+            status, error, response = "general", None, general_text
+        answer_ms += round((perf_counter()-began)*1000)
     evidence = []
-    related = page_context(last.evidence) if last else {}
-    for item in last.evidence if last else []:
+    items = last.evidence if last and status != "general" else []
+    related = page_context(items)
+    for item in items:
         ref = item.citation
         evidence.append({
             "id": str(ref.content_id), "page": ref.page, "kind": ref.kind, "text": item.text,
@@ -412,6 +460,7 @@ def search_document(name: str, query: str, previous: str, answer: bool, query_im
     return {
         "status": status, "error": error, "response": response, "citations": citations,
         "evidence": evidence, "retrieval_ms": round(search_time), "answer_ms": answer_ms,
+        "reference_images": reference_images(items, citations, query, response),
         "total_ms": round((perf_counter()-start)*1000),
         "branches": list(last.rankings) if last else [],
         "retrieval_reason": last.reason if last else None,
@@ -441,6 +490,7 @@ async def ask(request):
         image = await run_in_threadpool(decode_query_image, uploaded) if uploaded is not None else None
         result = await run_in_threadpool(
             search_document, name, query.strip(), previous[:1000], body.get("answer") is True, image,
+            body.get("general") is True,
         )
         return JSONResponse(result)
     except (KeyError, TypeError, ValueError) as exc:

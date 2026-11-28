@@ -24,8 +24,8 @@ const testQuestions = [
   "4. Une photo du voyant orange suffit-elle à identifier la cause ? Quelles informations faut-il demander ?",
 ];
 
-async function status(state, message) {
-  await writeFile(statusPath, JSON.stringify({ state, pid: process.pid, message }) + "\n");
+async function status(state, message, details = {}) {
+  await writeFile(statusPath, JSON.stringify({ state, pid: process.pid, message, ...details }) + "\n");
 }
 
 function lock() {
@@ -56,7 +56,7 @@ async function search(question, previous = "", image, answer = Boolean(question)
   const response = await fetch(base + "/api/search", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ file: pdf, question, previous, image, answer }),
+    body: JSON.stringify({ file: pdf, question, previous, image, answer, general: answer }),
     signal: AbortSignal.timeout(150_000),
   });
   if (!response.ok) throw new Error("MaintiDoc could not answer.");
@@ -64,18 +64,25 @@ async function search(question, previous = "", image, answer = Boolean(question)
 }
 
 export function imageReferences(result, question, image) {
+  if (result.status === "general") return [];
+  const references = result.reference_images ?? [];
   const visualRequest = /\b(?:fig(?:ure)?|photo(?:graphie)?s?|sch[eé]mas?|images?|illustrations?|diagram(?:me)?s?)\b/i.test(question);
   const citedPages = new Set(result.evidence.filter(item => result.citations.includes(item.id)).map(item => item.page));
   const figures = result.evidence.filter(item => item.image_url && (
     result.citations.includes(item.id) || (image && item.image_cosine != null) || visualRequest
   ));
-  return figures.sort((a, b) =>
+  figures.sort((a, b) =>
     Number(citedPages.has(b.page)) - Number(citedPages.has(a.page)) ||
     (b.image_cosine ?? b.text_image_cosine ?? 0) - (a.image_cosine ?? a.text_image_cosine ?? 0)
-  ).slice(0, image ? 2 : 1);
+  );
+  const unique = new Map();
+  for (const ref of [...references, ...figures]) {
+    if (!unique.has(ref.id)) unique.set(ref.id, ref);
+  }
+  return [...unique.values()].slice(0, image ? 2 : Math.max(1, references.length));
 }
 
-async function sendReference(socket, chat, reference, title = "Illustration du PDF") {
+async function sendReference(socket, chat, reference, title = reference.figure || "Illustration du PDF") {
   if (!/^\/image\/[0-9a-f-]{36}$/i.test(reference.image_url)) throw new Error("Invalid local image reference");
   const response = await fetch(base + reference.image_url, { signal: AbortSignal.timeout(15_000) });
   const mime = response.headers.get("content-type");
@@ -90,6 +97,9 @@ async function sendReference(socket, chat, reference, title = "Illustration du P
 }
 
 export function formatReply(result, image) {
+  if (result.status === "general" && result.response) {
+    return `Réponse générale · sans citation du manuel\n\n${result.response}`;
+  }
   const cited = result.evidence.filter(item => result.citations.includes(item.id));
   const matches = result.evidence.filter(item => item.image_cosine != null).slice(0, 3);
   const excerpts = result.evidence.filter(item => item.text).slice(0, 2);
@@ -140,7 +150,7 @@ export async function routeDirectMessage(socket, me, incoming) {
   const alternate = jidNormalizedUser(key.remoteJidAlt || "");
   const contact = self ? own[0] : chat.endsWith("@lid") && alternate.endsWith("@s.whatsapp.net") &&
     !own.includes(alternate) ? alternate : chat;
-  return { chat, contact, content, media, question };
+  return { chat, contact, content, media, question, self };
 }
 
 async function run() {
@@ -172,7 +182,7 @@ async function run() {
     if (!key?.id || seen.has(key.id)) return;
     const request = await routeDirectMessage(socket, state.creds.me, incoming);
     if (!request) return;
-    const { chat, contact, content, media, question } = request;
+    const { chat, contact, content, media, question, self } = request;
     seen.add(key.id);
     await appendFile(seenPath, key.id + "\n", "utf8");
     await status("connected", "received");
@@ -190,8 +200,13 @@ async function run() {
       const result = await search(question, context, image);
       const answer = formatReply(result, image);
       await socket.sendMessage(chat, { text: `${replyPrefix}\n${answer}` });
-      for (const reference of imageReferences(result, question, image)) {
-        try { await sendReference(socket, chat, reference); }
+      const references = imageReferences(result, question, image);
+      let attachments = 0;
+      for (const reference of references) {
+        try {
+          await sendReference(socket, chat, reference);
+          attachments++;
+        }
         catch { console.log("Could not attach a reference image."); }
       }
       if (question) {
@@ -199,7 +214,8 @@ async function run() {
         conversations.set(contact, { question, at: Date.now() });
         if (conversations.size > 256) conversations.delete(conversations.keys().next().value);
       }
-      await status("connected", "answered");
+      await status("connected", "answered", { chat: self ? "self" : "private", attachments,
+        references: references.length, answerType: result.status });
       console.log("MaintiDoc replied in the originating private chat.");
     } catch {
       await status("connected", "failed");

@@ -130,6 +130,20 @@ class LocalChatProvider:
             {"query": query, "previous_queries": subqueries, "verdict": verdict},
         )["queries"]
 
+    def general_reply(self, query, document, context):
+        result = self._chat(
+            "Si la question porte sur le manuel, son équipement, ses alarmes, une procédure de "
+            "maintenance ou une référence à la discussion sur ce manuel, renvoie "
+            "{\"outside_manual\":false,\"text\":\"\"}. Sinon, réponds naturellement dans la langue "
+            "de la question avec outside_manual=true et text. Ne cite jamais le manuel. "
+            "Si tu ignores la réponse, dis-le. N'annonce aucune action externe.",
+            {"question": query, "manuel": document, "contexte": context},
+        )
+        text = result.get("text")
+        if result.get("outside_manual") is True and isinstance(text, str) and text.strip():
+            return text.strip()[:3000]
+        return None
+
     def generate(self, query, evidence, *, context=()):
         try:
             result = self._chat(
