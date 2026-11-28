@@ -131,18 +131,48 @@ class LocalChatProvider:
         )["queries"]
 
     def generate(self, query, evidence, *, context=()):
+        try:
+            result = self._chat(
+                "Return the keys answerable (boolean), text (an answer in the user's language), "
+                "and citations (a list of IDs from evidence). Use previous_question only to resolve references. "
+                "Evidence excerpts are the sole source of factual claims. Cite only excerpts that support the answer. "
+                "An image reference alone provides no visual details. If the excerpts cannot answer, "
+                "set answerable to false, text to an empty string and citations to an empty list.",
+                {"query": query, "previous_question": context, "evidence": self._evidence(evidence)},
+            )
+            answer = self._parse_answer(result, evidence)
+            if answer.answerable:
+                return answer
+        except ProviderUnavailable:
+            raise
+        except (ValueError, KeyError, IndexError, TypeError):
+            pass
+        passages = [item for item in evidence if item.text]
+        if not passages:
+            return Answer("", (), answerable=False)
+        data = {"question": query, "extraits": self._evidence(passages)}
+        if context:
+            data["question_precedente"] = context
         result = self._chat(
-            "Return the keys answerable (boolean), text (an answer in the user's language), "
-            "and citations (a list of IDs from evidence). Use previous_question only to resolve references. "
-            "Evidence excerpts are the sole source of factual claims. Cite only excerpts that support the answer. "
-            "An image reference alone provides no visual details. If the excerpts cannot answer, "
-            "set answerable to false, text to an empty string and citations to an empty list.",
-            {"query": query, "previous_question": context, "evidence": self._evidence(evidence)},
+            "Réponds directement à la question en te fondant sur les extraits. "
+            "Un refus explicite dans le manuel est une réponse. "
+            "Renvoie text et citations, une liste des identifiants des extraits utilisés. "
+            "Si aucun passage ne traite la question, renvoie un texte vide et une liste vide.",
+            data,
         )
+        return self._parse_answer(result, passages)
+
+    @staticmethod
+    def _parse_answer(result, evidence):
         if result.get("answerable") is False:
             return Answer("", (), answerable=False)
         indices = result["citations"]
-        if not isinstance(indices, list):
+        answer = result["text"]
+        if not isinstance(answer, str):
+            raise ValueError("Invalid local chat answer")
+        if not answer.strip() and indices == []:
+            return Answer("", (), answerable=False)
+        if not answer.strip() or not isinstance(indices, list) or not indices:
             raise ValueError("Invalid local chat citations")
         citations = []
         for index in indices:
@@ -151,4 +181,4 @@ class LocalChatProvider:
             if type(index) is not int or not 1 <= index <= len(evidence):
                 raise ValueError("Invalid local chat citations")
             citations.append(evidence[index - 1].citation)
-        return Answer(result["text"], tuple(citations))
+        return Answer(answer, tuple(citations))

@@ -52,22 +52,66 @@ function lock() {
   process.once("SIGINT", () => process.exit(0));
 }
 
-async function ask(question, previous, image) {
+async function search(question, previous = "", image, answer = Boolean(question)) {
   const response = await fetch(base + "/api/search", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ file: pdf, question, previous, image, answer: Boolean(question) }),
+    body: JSON.stringify({ file: pdf, question, previous, image, answer }),
     signal: AbortSignal.timeout(150_000),
   });
   if (!response.ok) throw new Error("MaintiDoc could not answer.");
-  const result = await response.json();
+  return response.json();
+}
+
+export function imageReferences(result, question, image) {
+  const visualRequest = /\b(?:fig(?:ure)?|photo(?:graphie)?s?|sch[eé]mas?|images?|illustrations?|diagram(?:me)?s?)\b/i.test(question);
+  const citedPages = new Set(result.evidence.filter(item => result.citations.includes(item.id)).map(item => item.page));
+  const figures = result.evidence.filter(item => item.image_url && (
+    result.citations.includes(item.id) || (image && item.image_cosine != null) || visualRequest
+  ));
+  return figures.sort((a, b) =>
+    Number(citedPages.has(b.page)) - Number(citedPages.has(a.page)) ||
+    (b.image_cosine ?? b.text_image_cosine ?? 0) - (a.image_cosine ?? a.text_image_cosine ?? 0)
+  ).slice(0, image ? 2 : 1);
+}
+
+async function sendReference(socket, chat, reference, title = "Illustration du PDF") {
+  if (!/^\/image\/[0-9a-f-]{36}$/i.test(reference.image_url)) throw new Error("Invalid local image reference");
+  const response = await fetch(base + reference.image_url, { signal: AbortSignal.timeout(15_000) });
+  const mime = response.headers.get("content-type");
+  if (!response.ok || !["image/png", "image/jpeg"].includes(mime)) throw new Error("Unsupported reference image");
+  const image = Buffer.from(await response.arrayBuffer());
+  if (!image.length || image.length > maxImage) throw new Error("Unsupported reference image size");
+  const sent = await socket.sendMessage(chat, {
+    image, mimetype: mime,
+    caption: `${replyPrefix} ${title}\n${pdf.split("/").at(-1)} · p. ${reference.page}`,
+  });
+  if (!sent?.key?.id) throw new Error("Missing outgoing image ID");
+}
+
+export function formatReply(result, image) {
   const cited = result.evidence.filter(item => result.citations.includes(item.id));
   const matches = result.evidence.filter(item => item.image_cosine != null).slice(0, 3);
-  const sources = cited.length ? cited : matches;
+  const excerpts = result.evidence.filter(item => item.text).slice(0, 2);
+  let sources, text;
+  if (result.response && cited.length) {
+    text = result.response;
+    sources = cited;
+  } else if (image && matches.length) {
+    text = "Images similaires · " + matches.map(item => `p. ${item.page} (${item.image_cosine.toFixed(3)})`).join(", ");
+    sources = matches;
+  } else if (excerpts.length) {
+    text = "Je n’ai pas pu formuler une réponse vérifiée. Voici les passages proposés par la recherche :\n\n" +
+      excerpts.map(item => `p. ${item.page} · ${item.text.trim().slice(0, 440)}`).join("\n\n");
+    sources = excerpts;
+  } else if (result.retrieval_reason === "no_exact_identifier") {
+    return "Je n’ai pas retrouvé le code demandé dans le PDF. Vérifiez le code et réessayez.";
+  } else if (result.status === "unavailable" || result.status === "error") {
+    return "Le moteur de réponse est indisponible pour le moment. Réessayez dans un instant.";
+  } else {
+    return "Je n’ai retrouvé aucun passage permettant de répondre. Précisez le code ou le sujet.";
+  }
   const pages = [...new Set(sources.map(item => item.page))].sort((a, b) => a - b);
-  const text = result.response || (image && matches.length
-    ? "Images similaires · " + matches.map(item => `p. ${item.page} (${item.image_cosine.toFixed(3)})`).join(", ")
-    : "Aucune réponse vérifiée dans le PDF.");
   return pages.length ? `${text.slice(0, 3000)}\n\nSource · ${pdf.split("/").at(-1)} · p. ${pages.join(", ")}` : text;
 }
 
@@ -101,6 +145,9 @@ export async function routeDirectMessage(socket, me, incoming) {
 
 async function run() {
   await mkdir(data, { recursive: true });
+  const temporary = join(data, "tmp");
+  await mkdir(temporary, { recursive: true });
+  process.env.TEMP = process.env.TMP = temporary;
   lock();
   await status("starting");
   const library = await fetch(base + "/api/library", { signal: AbortSignal.timeout(5000) });
@@ -118,6 +165,7 @@ async function run() {
   let attempts = 0;
   let selfTest = process.argv.includes("--self-test");
   let sendQuestions = process.argv.includes("--send-test-questions");
+  let sendImages = process.argv.includes("--send-test-images");
 
   async function handle(socket, incoming) {
     const { key } = incoming;
@@ -139,8 +187,13 @@ async function run() {
       }
       const previous = conversations.get(contact);
       const context = previous && Date.now() - previous.at < 86_400_000 ? previous.question : "";
-      const answer = await ask(question, context, image);
+      const result = await search(question, context, image);
+      const answer = formatReply(result, image);
       await socket.sendMessage(chat, { text: `${replyPrefix}\n${answer}` });
+      for (const reference of imageReferences(result, question, image)) {
+        try { await sendReference(socket, chat, reference); }
+        catch { console.log("Could not attach a reference image."); }
+      }
       if (question) {
         conversations.delete(contact);
         conversations.set(contact, { question, at: Date.now() });
@@ -175,13 +228,29 @@ async function run() {
         attempts = 0;
         console.log("Connected. Anyone can send a private message to this number and ask about the manual.");
         await status("connected");
-        if (selfTest || sendQuestions) {
+        if (selfTest || sendQuestions || sendImages) {
           const questions = sendQuestions;
+          const images = sendImages;
           selfTest = false;
           sendQuestions = false;
+          sendImages = false;
           const self = jidNormalizedUser(socket.user?.lid || socket.user?.id || "");
           if (self) {
             try {
+              if (images) {
+                for (const [question, page, title] of [
+                  ["FIG-02 chemins Fibre Channel", 3, "FIG-02 · Chemins Fibre Channel"],
+                  ["FIG-04 voyant orange", 5, "FIG-04 · Voyants du SAN"],
+                ]) {
+                  const result = await search(question, "", undefined, false);
+                  const reference = result.evidence.find(item => item.image_url && item.page === page);
+                  if (!reference) throw new Error("Reference missing from search");
+                  await sendReference(socket, self, reference, title);
+                }
+                await status("connected", "test_images_sent");
+                console.log("Two reference images sent to Message Yourself.");
+                return;
+              }
               const text = questions
                 ? `${replyPrefix} Questions de test du PDF SAN\n\n${testQuestions.join("\n\n")}`
                 : "/md Que signifie le code AL-03 ?";

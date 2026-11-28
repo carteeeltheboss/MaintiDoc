@@ -311,6 +311,50 @@ def validate_query_image(data):
         raise ValueError("Le fichier doit être une image JPG ou PNG lisible.") from exc
 
 
+def document_query_context(query, previous):
+    if not previous or identifiers(query):
+        return query, ""
+    if not re.match(
+        r"^(?:et\b|and\b|pourquoi\s*[?!]*$|why\s*[?!]*$|(?:qu['’]est-ce que|que)\s+cela\b"
+        r"|what about (?:it|that)\b|(?:ce|cet|cette)\s+(?:code|alarme|voyant|volume)\b)",
+        query.strip(), flags=re.IGNORECASE,
+    ):
+        return query, ""
+    anchors = " ".join(sorted(identifiers(previous)))
+    return f"{query}\n{anchors or previous[:650]}"[:2000], previous
+
+
+def expand_native_passages(conn, evidence):
+    targets = [item.citation.content_id for item in evidence if item.citation.kind == "text"
+               and item.element_key.startswith("text-")]
+    if not targets:
+        return
+    rows = conn.execute("""
+        WITH pages AS (
+            SELECT DISTINCT revision_id, page FROM content_items WHERE id=ANY(%s::uuid[])
+        ), blocks AS (
+            SELECT c.id, c.revision_id, c.page, c.text_content,
+                   (c.metadata->'bbox'->>0)::float AS x,
+                   (c.metadata->'bbox'->>1)::float AS top,
+                   (c.metadata->'bbox'->>3)::float AS bottom
+            FROM content_items c JOIN pages USING (revision_id, page)
+            WHERE c.kind='text' AND c.element_key LIKE 'text-%%'
+        )
+        SELECT hit.id, string_agg(b.text_content, ' ' ORDER BY b.top, b.x, b.id) AS passage
+        FROM blocks hit JOIN blocks b ON b.revision_id=hit.revision_id AND b.page=hit.page
+          AND (b.id=hit.id OR (
+            abs(b.x-hit.x)<=3 AND abs((b.bottom-b.top)-(hit.bottom-hit.top))<=2
+            AND (b.top-hit.bottom BETWEEN 0 AND 8 OR hit.top-b.bottom BETWEEN 0 AND 8)
+          ))
+        WHERE hit.id=ANY(%s::uuid[])
+        GROUP BY hit.id
+    """, (targets, targets)).fetchall()
+    snippets = {row["id"]: row["passage"] for row in rows}
+    for item in evidence:
+        if item.citation.content_id in snippets:
+            item.text = snippets[item.citation.content_id]
+
+
 def search_document(name: str, query: str, previous: str, answer: bool, query_image=None):
     path = local_path(name)
     start = perf_counter()
@@ -320,9 +364,7 @@ def search_document(name: str, query: str, previous: str, answer: bool, query_im
     if not row:
         raise HTTPException(409, "Indexez ce PDF avant de poser une question.")
     name = row["source_key"]
-    search_query = query
-    if query and previous and not identifiers(query) and len(query.split()) <= 12:
-        search_query = f"{previous[:650]}\n{query}"[:2000]
+    search_query, context = document_query_context(query, previous)
     last = None
     search_time = 0
 
@@ -337,13 +379,14 @@ def search_document(name: str, query: str, previous: str, answer: bool, query_im
                     text=local.text, image=local.image, query_image=query_image,
                     rerank=local.reranker if query else None, branch_limit=10, evidence_limit=6, rerank_limit=8,
                 )
+                expand_native_passages(conn, last.evidence)
         search_time += (perf_counter()-began)*1000
         return last
 
     answer = answer and bool(query)
     backend = language_backend() if answer else None
     if backend:
-        language = DocumentAnswer(backend, previous)
+        language = DocumentAnswer(backend, context)
         state = run_langgraph(Workflow(search, language, max_retries=0), query)
         response, status, error = state.response, state.status, state.error
         citations = [str(item.content_id) for item in state.citations]
