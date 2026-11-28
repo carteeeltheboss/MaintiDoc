@@ -16,9 +16,10 @@ const logger = pino({ level: "silent" });
 const seenPath = join(data, "seen");
 const statusPath = join(data, "status.json");
 const lockPath = join(data, "bridge.pid");
+const replyPrefix = "[MaintiDoc]";
 
-async function status(state) {
-  await writeFile(statusPath, JSON.stringify({ state, pid: process.pid }) + "\n");
+async function status(state, message) {
+  await writeFile(statusPath, JSON.stringify({ state, pid: process.pid, message }) + "\n");
 }
 
 function lock() {
@@ -80,24 +81,34 @@ async function run() {
   let previous = "";
   let queue = Promise.resolve();
   let attempts = 0;
+  let selfTest = process.argv.includes("--self-test");
 
   async function handle(socket, incoming) {
     const { key } = incoming;
-    if (!key?.fromMe || !key.id || seen.has(key.id)) return;
+    if (!key?.id || seen.has(key.id)) return;
+    const content = normalizeMessageContent(incoming.message);
+    const media = content?.imageMessage;
+    const caption = (media?.caption ?? content?.conversation ?? content?.extendedTextMessage?.text ?? "").trim();
+    if (caption.startsWith(replyPrefix)) return;
+    const command = /^\/md\s+\S/i.test(caption);
+    const question = caption.replace(/^\/md(?:\s+|$)/i, "").trim();
+    if ((!media && !command && !question.endsWith("?")) || question.length > 2000) return;
+    if (media && !["image/jpeg", "image/png"].includes(media.mimetype)) return;
+
     const own = [socket.user?.id, socket.user?.lid, state.creds.me?.id, state.creds.me?.lid]
       .filter(Boolean).map(jidNormalizedUser);
     const chat = jidNormalizedUser(key.remoteJid || "");
-    if (!/@(s\.whatsapp\.net|lid)$/.test(chat) ||
-        ![chat, jidNormalizedUser(key.remoteJidAlt || "")].some(id => own.includes(id))) return;
-
-    const content = normalizeMessageContent(incoming.message);
-    const media = content?.imageMessage;
-    const caption = media?.caption ?? content?.conversation ?? content?.extendedTextMessage?.text ?? "";
-    const question = caption.replace(/^\/md(?:\s+|$)/i, "").trim();
-    if ((!media && !/^\/md\s+\S/i.test(caption)) || question.length > 2000) return;
-    if (media && !["image/jpeg", "image/png"].includes(media.mimetype)) return;
+    if (!/@(s\.whatsapp\.net|lid)$/.test(chat)) return;
+    if (!own.includes(chat)) {
+      if (!key.fromMe) return;
+      const mappings = socket.signalRepository.lidMapping;
+      const mapped = chat.endsWith("@lid") ? await mappings.getPNForLID(chat) : await mappings.getLIDForPN(chat);
+      if (!mapped || !own.includes(jidNormalizedUser(mapped))) return;
+    }
     seen.add(key.id);
     await appendFile(seenPath, key.id + "\n", "utf8");
+    await status("connected", "received");
+    console.log("Question received. Searching your PDF...");
     try {
       let image;
       if (media) {
@@ -108,20 +119,24 @@ async function run() {
       }
       const answer = await ask(question, previous, image);
       if (question) previous = question;
-      await socket.sendMessage(key.remoteJid, { text: answer });
+      await socket.sendMessage(chat, { text: `${replyPrefix}\n${answer}` });
+      await status("connected", "answered");
       console.log("MaintiDoc replied in Message Yourself.");
     } catch {
+      await status("connected", "failed");
       console.log("MaintiDoc could not process that message.");
     }
   }
 
   function connect() {
-    const socket = makeWASocket({ auth: state, logger, markOnlineOnConnect: false, syncFullHistory: false,
+    const socket = makeWASocket({ auth: state, logger, markOnlineOnConnect: false, syncFullHistory: false, emitOwnEvents: true,
       shouldSyncHistoryMessage: () => false });
     socket.ev.on("creds.update", saveCreds);
     socket.ev.on("messages.upsert", ({ type, messages }) => {
-      if (type !== "notify") return;
       for (const message of messages) {
+        if (type !== "notify" && !(type === "append" && Number(message.messageTimestamp) * 1000 >= Date.now() - 300_000)) {
+          continue;
+        }
         queue = queue.then(() => handle(socket, message)).catch(() => console.log("Message processing failed."));
       }
     });
@@ -135,6 +150,17 @@ async function run() {
         attempts = 0;
         console.log("Connected. In Message Yourself, send: /md Que signifie le code AL-03 ?");
         await status("connected");
+        if (selfTest) {
+          selfTest = false;
+          const self = jidNormalizedUser(socket.user?.lid || socket.user?.id || "");
+          if (self) {
+            try {
+              await socket.sendMessage(self, { text: "/md Que signifie le code AL-03 ?" });
+            } catch {
+              await status("connected", "test_send_failed");
+            }
+          }
+        }
       }
       if (connection !== "close") return;
       const reason = lastDisconnect?.error?.output?.statusCode;
