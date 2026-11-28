@@ -1,0 +1,48 @@
+<style>
+.llmography{color:#182e31;font:16px/1.6 system-ui,"Segoe UI",sans-serif}
+.llmography h1,.llmography h2,.llmography p{margin:0}
+.llmography h1{font-size:clamp(26px,5vw,38px);letter-spacing:-.035em;line-height:1.2}
+.llmography h2{font-size:19px;margin-bottom:6px}
+.llmography .intro{margin:8px 0 20px;color:#50666a}
+.llmography .models{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:12px}
+.llmography section{background:#fff;border:1px solid #d8e2e1;border-radius:12px;padding:16px}
+.llmography .role{font-size:13px;font-weight:700;color:#135c56;margin-bottom:4px}
+.llmography .notes{margin-top:14px}
+.llmography .source{margin-top:8px;font-size:14px}
+.llmography a{color:#135c56;text-underline-offset:3px}
+.llmography code{overflow-wrap:anywhere}
+</style>
+<article class="llmography" aria-labelledby="llmography-title">
+  <h1 id="llmography-title">LLMographie de MaintiDoc</h1>
+  <p class="intro">Modèles utilisés pour retrouver les preuves du manuel et rédiger les réponses.</p>
+  <div class="models">
+    <section>
+      <p class="role">Génération de réponses</p>
+      <h2>Qwen2.5‑7B‑Instruct</h2>
+      <p>Le modèle tourne localement via Ollama sous le nom <code>qwen2.5:7b-instruct</code>. Pour une question sur le manuel, il rédige sa réponse à partir des passages et tableaux retrouvés.</p>
+      <p class="source"><a href="https://huggingface.co/Qwen/Qwen2.5-7B-Instruct">Fiche du modèle Qwen</a></p>
+    </section>
+    <section>
+      <p class="role">Recherche sémantique de texte</p>
+      <h2>Multilingual E5 Small</h2>
+      <p>Transforme les questions et les passages du PDF en vecteurs de 384 dimensions. MaintiDoc l’utilise pour retrouver des passages pertinents même si la question emploie d’autres mots.</p>
+      <p class="source"><a href="https://huggingface.co/intfloat/multilingual-e5-small/tree/614241f622f53c4eeff9890bdc4f31cfecc418b3">Révision utilisée d’E5</a></p>
+    </section>
+    <section>
+      <p class="role">Recherche d’illustrations</p>
+      <h2>CLIP ViT‑B/32 et encodeur multilingue</h2>
+      <p>L’encodeur d’images et l’encodeur de texte produisent des vecteurs de 512 dimensions dans le même espace. On peut retrouver une figure à partir d’une image ou d’une description.</p>
+      <p class="source"><a href="https://huggingface.co/sentence-transformers/clip-ViT-B-32/tree/327ab6726d33c0e22f920c83f2ff9e4bd38ca37f">Encodeur d’images</a> · <a href="https://huggingface.co/sentence-transformers/clip-ViT-B-32-multilingual-v1/tree/58edf8cada9e398793dca955574a48cbb7f18be2">Encodeur de texte</a></p>
+    </section>
+    <section>
+      <p class="role">Reclassement des passages</p>
+      <h2>mMARCO mMiniLMv2</h2>
+      <p>Évalue la question et chaque passage candidat ensemble. Le score obtenu aide à faire remonter les textes et tableaux les plus pertinents avant la génération.</p>
+      <p class="source"><a href="https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1/tree/1427fd652930e4ba29e8149678df786c240d8825">Révision utilisée de mMiniLMv2</a></p>
+    </section>
+  </div>
+  <section class="notes">
+    <h2>Sources des réponses</h2>
+    <p>LangGraph orchestre la recherche, la rédaction et la vérification des références. Les citations renvoient à une page du PDF. Les illustrations sont retrouvées par similarité et peuvent être ouvertes dans leur page d’origine. Sur WhatsApp, les réponses hors manuel portent la mention « Réponse générale ».</p>
+  </section>
+</article>

@@ -22,7 +22,7 @@ from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
 from starlette.middleware import Middleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.routing import Route
 
 from .db import connect
@@ -148,6 +148,19 @@ def check_origin(request):
 
 async def homepage(request):
     return FileResponse(Path(__file__).with_name("web.html"), headers={"Cache-Control": "no-store"})
+
+
+def about(_request):
+    content = Path(__file__).with_name("about.html").read_text(encoding="utf-8")
+    return HTMLResponse(
+        '<!doctype html><html lang="fr"><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<title>À propos · MaintiDoc</title><body style="margin:0;background:#f3f7f5">'
+        '<main style="max-width:960px;margin:auto;padding:24px">'
+        '<nav style="margin-bottom:20px;font:15px system-ui">'
+        '<a style="color:#135c56" href="/">← MaintiDoc</a></nav>'
+        f'{content}</main></body></html>'
+    )
 
 
 def library(request):
@@ -528,7 +541,8 @@ async def web_error(_request, exc):
 whatsapp = WhatsAppChannel(search_document, validate_query_image)
 app = Starlette(
     routes=[
-        Route("/", homepage), Route("/api/library", library), Route("/api/index", start_index, methods=["POST"]),
+        Route("/", homepage), Route("/about", about),
+        Route("/api/library", library), Route("/api/index", start_index, methods=["POST"]),
         Route("/api/upload", upload, methods=["POST"]), Route("/api/jobs/{key}", job_status),
         Route("/api/search", ask, methods=["POST"]), Route("/pdf/{id:uuid}", original_pdf),
         Route("/image/{id:uuid}", original_image),

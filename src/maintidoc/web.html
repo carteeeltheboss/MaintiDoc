@@ -13,6 +13,8 @@ header{background:#102e2d;color:#fff}
 header .shell{display:flex;align-items:center;justify-content:space-between;gap:20px;min-height:68px}
 .brand{font-size:22px;font-weight:700;letter-spacing:-.035em}
 #model{font-size:13px;color:#cce2dc;text-align:right}
+.header-tools{display:flex;align-items:center;gap:16px}
+.header-tools a{color:#fff;font-size:14px;white-space:nowrap}
 main.shell{padding-block:36px 56px}
 h1,h2,h3,p{margin:0}
 h1{font-size:clamp(24px,3vw,38px);line-height:1.15;letter-spacing:-.045em;margin-bottom:22px}
@@ -78,7 +80,9 @@ th{background:var(--soft)}
 </style>
 </head>
 <body>
-<header><div class="shell"><span class="brand">MaintiDoc</span><span id="model">Connexion locale</span></div></header>
+<header><div class="shell"><span class="brand">MaintiDoc</span><div class="header-tools">
+  <span id="model">Connexion locale</span><a href="/about">À propos</a>
+</div></div></header>
 <main class="shell">
   <h1>Assistant documentaire</h1>
   <section class="panel library" aria-label="Bibliothèque de PDF">
