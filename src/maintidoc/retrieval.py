@@ -67,7 +67,7 @@ def validate_citation(reference: Citation, evidence: Sequence[Evidence]) -> bool
     return any(item.citation == reference for item in evidence)
 
 
-def search_lexical(conn, query: str, *, limit=10, source_key=None, synthetic=None, profiles=None):
+def search_lexical(conn, query: str, *, limit=10, source_key=None, source_keys=None, synthetic=None, profiles=None):
     codes = sorted(identifiers(query))
     return conn.execute("""
         WITH request AS (
@@ -88,6 +88,7 @@ def search_lexical(conn, query: str, *, limit=10, source_key=None, synthetic=Non
             CROSS JOIN request
             WHERE c.modality = 'text'
               AND (%(source)s::text IS NULL OR d.source_key = %(source)s)
+              AND (%(sources)s::text[] IS NULL OR d.source_key = ANY(%(sources)s::text[]))
               AND (%(synthetic)s::boolean IS NULL OR r.synthetic = %(synthetic)s)
               AND (%(text_profile)s::text IS NULL OR r.text_profile_id = %(text_profile)s)
               AND (%(image_profile)s::text IS NULL OR r.image_profile_id = %(image_profile)s)
@@ -104,7 +105,8 @@ def search_lexical(conn, query: str, *, limit=10, source_key=None, synthetic=Non
         LIMIT %(limit)s
     """, {
         "query": query, "codes": codes, "dashes": DASHES, "pattern": TOKEN.pattern, "limit": limit,
-        "source": source_key, "synthetic": synthetic,
+        "source": source_key, "sources": list(source_keys) if source_keys is not None else None,
+        "synthetic": synthetic,
         "text_profile": profiles[0] if profiles else None,
         "image_profile": profiles[1] if profiles else None,
     }).fetchall()
@@ -160,7 +162,7 @@ class RetrievalResult:
 
 def retrieve(
     conn, query: str, *, text: TextEmbedder | None = None, image: ImageEmbedder | None = None,
-    mode="lexical", source_key=None, synthetic=None, branch_limit=10, evidence_limit=5,
+    mode="lexical", source_key=None, source_keys=None, synthetic=None, branch_limit=10, evidence_limit=5,
     rrf_k=60, rerank: Callable[[str, list[str]], Sequence[float]] | None = None,
     min_cosine: float | None = None, rerank_limit: int = 12, query_image: bytes | None = None,
 ) -> RetrievalResult:
@@ -194,7 +196,7 @@ def retrieve(
     )):
         raise ValueError("Fixture retrieval requires exclusively fixture profiles and synthetic documents")
     profiles = (text.profile.id, image.profile.id) if text and image else None
-    filters = dict(limit=branch_limit, source_key=source_key, synthetic=synthetic, profiles=profiles)
+    filters = dict(limit=branch_limit, source_key=source_key, source_keys=source_keys, synthetic=synthetic, profiles=profiles)
     vectors = {}
     phase_ms = {}
     if "dense" in branches:

@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MaintiDoc workspace</title>
+<style>
+:root{font:16px/1.5 system-ui,sans-serif;color:#182a2d;background:#eef4f3;color-scheme:light}
+*{box-sizing:border-box}body{margin:0}header{background:#123231;color:white;padding:1rem}
+header div,main{max-width:58rem;margin:auto}header a{color:#d6f5ee}h1{margin:0;font-size:1.35rem}
+main{padding:1rem;display:grid;gap:1rem}section,form{background:white;border:1px solid #ccddda;border-radius:.85rem;padding:1rem}
+label{display:block;font-weight:650}select,textarea{width:100%;font:inherit;border:1px solid #a8bfba;border-radius:.45rem;padding:.6rem}
+textarea{resize:vertical;min-height:5rem}button,input{font:inherit}button{cursor:pointer;min-height:44px;border:1px solid #a8bfba;border-radius:.5rem;background:#f1f8f6;color:#123231;padding:.45rem .8rem}
+button[type=submit]{color:white;background:#145a53}button:disabled{opacity:.5;cursor:default}
+.row{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center;margin-top:.65rem}
+#thread{min-height:8rem;max-height:55vh;overflow:auto;display:grid;gap:.7rem;align-content:start}
+.turn{padding:.6rem .8rem;border-radius:.5rem;background:#eef6f4;white-space:pre-wrap;overflow-wrap:anywhere}
+.turn.user{background:#dceee9;margin-left:min(2rem,8vw)}.turn p{margin:.35rem 0}.turn a{display:inline-block;margin:.25rem .6rem 0 0}
+video{width:min(100%,20rem);max-height:12rem;background:#142d2c;border-radius:.5rem;margin-top:.75rem}
+audio{max-width:100%;display:block;margin-top:.4rem}#status{min-height:1.5rem;margin:.5rem 0 0;color:#315952}
+input[type=file]{max-width:100%}@media(max-width:520px){main{padding:.65rem}section,form{padding:.75rem}.row button{flex:1 1 auto}}
+</style>
+</head>
+<body>
+<header><div><h1>MaintiDoc</h1><a href="/">Document workspace</a></div></header>
+<main>
+  <section aria-label="Document and capture">
+    <label for="manual">Indexed manual</label>
+    <select id="manual"></select>
+    <div class="row">
+      <button id="camera" type="button">Start camera</button>
+      <button id="screen" type="button">Share screen</button>
+      <button id="stopVisual" type="button" disabled>Stop sharing</button>
+    </div>
+    <video id="preview" autoplay muted playsinline hidden></video>
+  </section>
+  <section id="thread" aria-label="Conversation" role="log" aria-live="polite"></section>
+  <form id="composer">
+    <label for="question">Question</label>
+    <textarea id="question" maxlength="2000" placeholder="Ask about the selected manual"></textarea>
+    <div class="row">
+      <label for="attachment">Attachment</label>
+      <input id="attachment" type="file" accept="image/*,video/*,application/pdf,.pdf">
+    </div>
+    <div class="row">
+      <button type="submit" id="send">Send</button>
+      <button type="button" id="record">Record voice</button>
+      <button type="button" id="call">Start voice conversation</button>
+      <button type="button" id="stopAudio" disabled>Stop microphone</button>
+    </div>
+    <p id="status" role="status"></p>
+  </form>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const status = (text) => { $('status').textContent = text; };
+let visual, mic, recorder, context, animation, call = false, busy = false, player, previous = '';
+const caps = navigator.mediaDevices;
+$('camera').disabled = !caps?.getUserMedia;
+$('screen').disabled = !caps?.getDisplayMedia;
+$('record').disabled = $('call').disabled = !caps?.getUserMedia || !window.MediaRecorder;
+if (!caps?.getDisplayMedia) $('screen').title = 'Screen capture depends on browser and operating system support';
+
+async function json(url, options) {
+  const response = await fetch(url, { credentials: 'same-origin', ...options });
+  const data = await response.json();
+  if (!response.ok) throw Error(data.error || 'Request failed.');
+  return data;
+}
+async function library(preferred) {
+  const list = await json('/api/library');
+  $('attachment').accept = list.can_upload ? 'image/*,video/*,application/pdf,.pdf' : 'image/*,video/*';
+  $('attachment').dataset.pdf = list.can_upload ? 'yes' : 'no';
+  $('manual').replaceChildren(...list.files.filter(file => file.pages).map(file => new Option(file.name, file.file)));
+  if (preferred) $('manual').value = preferred;
+  if (!$('manual').options.length) status('No authorized indexed manual. An administrator can upload a PDF.');
+}
+$('manual').addEventListener('change', () => { previous = ''; });
+function bubble(label, text, user = false) {
+  const root = document.createElement('article');
+  root.className = 'turn' + (user ? ' user' : '');
+  const title = document.createElement('strong');
+  const body = document.createElement('p');
+  title.textContent = label;
+  body.textContent = text;
+  root.append(title, body);
+  $('thread').append(root);
+  $('thread').scrollTop = $('thread').scrollHeight;
+  return { root, body };
+}
+function encode(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(',')[1]);
+    reader.onerror = () => reject(Error('Could not read attachment.'));
+    reader.readAsDataURL(blob);
+  });
+}
+function stopVisual() {
+  visual?.getTracks().forEach(track => track.stop());
+  visual = undefined;
+  $('preview').srcObject = null;
+  $('preview').hidden = true;
+  $('stopVisual').disabled = true;
+}
+async function share(mode) {
+  stopVisual();
+  try {
+    visual = mode === 'camera' ? await caps.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
+      : await caps.getDisplayMedia({ video: true, audio: false });
+    visual.getVideoTracks()[0].addEventListener('ended', stopVisual, { once: true });
+    $('preview').srcObject = visual;
+    $('preview').hidden = false;
+    $('stopVisual').disabled = false;
+    status('Sharing is active. One frame is sent with each question.');
+  } catch { status('Capture did not start. Check browser permissions.'); }
+}
+function sample() {
+  const video = $('preview');
+  if (!visual || !video.videoWidth) return undefined;
+  const canvas = document.createElement('canvas');
+  const scale = Math.min(1, 1024 / Math.max(video.videoWidth, video.videoHeight));
+  canvas.width = Math.round(video.videoWidth * scale);
+  canvas.height = Math.round(video.videoHeight * scale);
+  canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', .82).split(',')[1];
+}
+
+async function turn(payload) {
+  if (busy) return;
+  if (!$('manual').value) { status('Select an indexed manual.'); return; }
+  busy = true;
+  $('send').disabled = true;
+  const input = bubble('You', payload.question || (payload.audio ? 'Voice message' : 'Media attachment'), true);
+  const output = bubble('MaintiDoc', '');
+  try {
+    const session = await json('/api/live-ticket', { method: 'POST' });
+    const ws = new WebSocket((location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + '/api/live',
+      ['maintidoc', session.ticket]);
+    await new Promise((resolve, reject) => {
+      let done = false;
+      ws.onopen = () => ws.send(JSON.stringify({file:$('manual').value, previous, ...payload}));
+      ws.onerror = () => reject(Error('Could not connect to MaintiDoc.'));
+      ws.onclose = () => { if (!done) reject(Error('Connection closed before the reply.')); };
+      ws.onmessage = ({data}) => {
+        if (data instanceof Blob) {
+          player = document.createElement('audio');
+          player.controls = true;
+          player.src = URL.createObjectURL(new Blob([data], { type:'audio/ogg' }));
+          output.root.append(player);
+          void player.play().catch(() => status('Press play to hear the reply.'));
+          return;
+        }
+        const event = JSON.parse(data);
+        if (event.event === 'phase') status(event.text);
+        if (event.event === 'transcript') {
+          input.body.textContent = event.text;
+          previous = event.text;
+        }
+        if (event.event === 'text') output.body.append(event.text);
+        if (event.event === 'citations') {
+          const seen = new Set();
+          for (const source of event.items) {
+            if (seen.has(source.url) || !/^\/pdf\/[\da-f-]+#page=\d+$/i.test(source.url)) continue;
+            seen.add(source.url);
+            const link = document.createElement('a');
+            link.href = source.url; link.target = '_blank'; link.rel = 'noopener';
+            link.textContent = source.source + ' · p. ' + source.page;
+            output.root.append(link);
+          }
+        }
+        if (event.event === 'error') { done = true; reject(Error(event.text)); ws.close(); }
+        if (event.event === 'done') { done = true; resolve(); ws.close(); }
+        $('thread').scrollTop = $('thread').scrollHeight;
+      };
+    });
+    if (payload.question) previous = payload.question;
+    status(call ? 'Listening' : 'Ready');
+  } catch (error) { status(error.message); }
+  finally { busy = false; $('send').disabled = false; }
+}
+
+async function uploadPdf(file) {
+  const result = await json('/api/upload', {method:'POST',
+    headers:{'X-Maintidoc-Filename':encodeURIComponent(file.name)}, body:file});
+  for (let i=0; i<180; i++) {
+    const job = await json('/api/jobs/' + encodeURIComponent(result.job));
+    if (job.phase === 'error') throw Error(job.error || 'PDF indexing failed.');
+    if (job.phase === 'ready') { await library(result.file); status('PDF indexed.'); return; }
+    status('Indexing PDF · ' + job.phase);
+    await new Promise(resolve => setTimeout(resolve, 1500));
+  }
+  status('Indexing is still running. Reload to refresh the manual list.');
+}
+$('composer').onsubmit = async (event) => {
+  event.preventDefault();
+  if (busy) return;
+  try {
+    const file = $('attachment').files[0];
+    const question = $('question').value.trim();
+    if (file && /\.pdf$/i.test(file.name)) {
+      if ($('attachment').dataset.pdf !== 'yes') throw Error('PDF indexing is available to administrators.');
+      await uploadPdf(file); $('attachment').value = ''; return;
+    }
+    const payload = { question, image: sample() };
+    if (file) {
+      const kind = file.type.startsWith('video/') || /\.(mp4|mov|webm)$/i.test(file.name) ? 'video' : 'image';
+      if (file.size > (kind === 'video' ? 20 : 8) * 1024 ** 2) throw Error('Attachment is too large.');
+      payload[kind] = await encode(file);
+    }
+    if (question || payload.image || payload.video) {
+      $('question').value = ''; $('attachment').value = '';
+      await turn(payload);
+    }
+  } catch (error) { status(error.message); }
+};
+
+function stopMic(send = false) {
+  call = false;
+  cancelAnimationFrame(animation);
+  if (recorder?.state === 'recording') {
+    if (!send) recorder.onstop = null;
+    recorder.stop();
+  }
+  mic?.getTracks().forEach(track => track.stop());
+  mic = undefined;
+  if (context && context.state !== 'closed') void context.close();
+  $('stopAudio').disabled = true;
+  $('record').disabled = $('call').disabled = false;
+  status('Microphone off');
+}
+function record() {
+  const chunks = [];
+  const current = recorder = new MediaRecorder(mic);
+  current.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
+  current.onstop = async () => {
+    if (chunks.length) {
+      try { await turn({ audio: await encode(new Blob(chunks, {type:current.mimeType})), image: sample() }); }
+      catch (error) { status(error.message); }
+    }
+  };
+  current.start();
+}
+async function startMic(continuous) {
+  $('record').disabled = $('call').disabled = true;
+  try {
+    mic = await caps.getUserMedia({audio:{echoCancellation:true, noiseSuppression:true},video:false});
+    call = continuous;
+    $('stopAudio').disabled = false;
+    status(continuous ? 'Listening' : 'Recording. Press Stop microphone to send.');
+    if (!continuous) { record(); return; }
+    context = new (window.AudioContext || window.webkitAudioContext)();
+    await context.resume();
+    const analyser = context.createAnalyser();
+    context.createMediaStreamSource(mic).connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    let lastSound = 0, began = 0;
+    function listen(now) {
+      if (!call || !mic) return;
+      if (!busy && (!player || player.paused || player.ended)) {
+        analyser.getFloatTimeDomainData(samples);
+        const level = Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length);
+        if (level > .018) {
+          lastSound = now;
+          if (recorder?.state !== 'recording') { began = now; record(); }
+        }
+        if (recorder?.state === 'recording' && (now-lastSound > 850 || now-began > 15000)) recorder.stop();
+      }
+      animation = requestAnimationFrame(listen);
+    }
+    animation = requestAnimationFrame(listen);
+  } catch { stopMic(); status('Microphone did not start. Check browser permissions.'); }
+}
+$('camera').onclick = () => void share('camera');
+$('screen').onclick = () => void share('screen');
+$('stopVisual').onclick = stopVisual;
+$('record').onclick = () => void startMic(false);
+$('call').onclick = () => void startMic(true);
+$('stopAudio').onclick = () => stopMic(!call);
+window.addEventListener('pagehide', () => { stopVisual(); if (mic) stopMic(); });
+void library().catch(error => status(error.message));
+</script>
+</body>
+</html>

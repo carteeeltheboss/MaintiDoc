@@ -41,6 +41,7 @@ def search_vectors(
     *,
     limit: int = 5,
     source_key: str | None = None,
+    source_keys: Sequence[str] | None = None,
     page: int | None = None,
     kind: str | None = None,
     synthetic: bool | None = None,
@@ -62,6 +63,7 @@ def search_vectors(
             JOIN documents d ON d.active_revision_id = r.id
             WHERE e.profile_id = %(profile)s
               AND (%(source)s::text IS NULL OR d.source_key = %(source)s)
+              AND (%(sources)s::text[] IS NULL OR d.source_key = ANY(%(sources)s::text[]))
               AND (%(page)s::integer IS NULL OR c.page = %(page)s)
               AND (%(kind)s::text IS NULL OR c.kind = %(kind)s)
               AND (%(synthetic)s::boolean IS NULL OR r.synthetic = %(synthetic)s)
@@ -76,7 +78,8 @@ def search_vectors(
         LIMIT %(limit)s
     """).format(TABLES[profile.modality])
     return conn.execute(query, {
-        "profile": profile.id, "source": source_key, "page": page, "kind": kind,
+        "profile": profile.id, "source": source_key,
+        "sources": list(source_keys) if source_keys is not None else None, "page": page, "kind": kind,
         "synthetic": synthetic, "vector": literal, "limit": limit,
         "text_profile": profiles[0] if profiles else None,
         "image_profile": profiles[1] if profiles else None,

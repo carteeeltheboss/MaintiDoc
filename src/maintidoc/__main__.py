@@ -12,6 +12,7 @@ from psycopg import Error
 from .db import connect, migrate
 from .documents import delete_document, ingest_pdf, list_revisions
 from .embeddings import FixtureImageEmbedder, FixtureTextEmbedder
+from .llm_local import LocalChatProvider
 from .maintenance_cli import add_arguments, run_maintenance
 from .ocr import OcrSettings
 from .providers import ProviderConfig
@@ -63,7 +64,10 @@ def main() -> None:
     workflow_args = commands.add_parser("workflow", help="run the bounded document workflow")
     workflow_args.add_argument("question")
     workflow_args.add_argument("--source")
-    workflow_args.add_argument("--fixture-ai", action="store_true")
+    workflow_mode = workflow_args.add_mutually_exclusive_group()
+    workflow_mode.add_argument("--fixture-ai", action="store_true")
+    workflow_mode.add_argument("--models", type=Path)
+    workflow_args.add_argument("--rerank", action="store_true")
     workflow_args.add_argument("--langgraph", action="store_true")
     add_arguments(commands)
     commands.add_parser("mcp-server", help="run optional MCP stdio server")
@@ -107,12 +111,22 @@ def main() -> None:
             elif args.command == "maintenance":
                 result = run_maintenance(conn, args)
             elif args.command == "workflow":
+                if args.rerank and not args.models:
+                    raise ValueError("--rerank requires local --models")
+                language = FixtureLanguageProvider() if args.fixture_ai else LocalChatProvider.from_environment(
+                    ROUTES if args.models else ("lexical",),
+                )
+                with redirect_stdout(sys.stderr):
+                    providers = ProviderConfig("local" if args.models else "lexical", args.models).load(
+                        rerank=args.rerank,
+                    ) if language is not None else ProviderConfig("lexical").load()
                 workflow = Workflow(
                     lambda question, strategy: retrieve(
                         conn, question, mode=strategy, source_key=args.source,
-                        synthetic=True if args.fixture_ai else None,
+                        synthetic=args.fixture_ai, text=providers.text, image=providers.image,
+                        rerank=providers.reranker if strategy == "hybrid" else None,
                     ),
-                    FixtureLanguageProvider() if args.fixture_ai else None,
+                    language,
                 )
                 if args.langgraph:
                     from .langgraph_adapter import run_langgraph

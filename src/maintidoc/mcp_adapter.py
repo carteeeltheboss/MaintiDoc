@@ -96,7 +96,8 @@ async def mcp_request(name: str | None = None, arguments: dict | None = None):
     if name is not None and name not in TOOL_INPUT_SCHEMAS:
         raise MaintenanceError("Unknown MCP maintenance tool")
     parameters = StdioServerParameters(
-        command=sys.executable, args=["-m", "maintidoc", "mcp-server"], env=dict(os.environ),
+        command=sys.executable, args=["-m", "maintidoc", "mcp-server"], env={key: value for key, value in os.environ.items()
+             if key.startswith("POSTGRES_") or key in {"MAINTIDOC_DSN", "PYTHONPATH", "PYTHONUTF8"}},
     )
     async with stdio_client(parameters) as (reader, writer):
         async with ClientSession(reader, writer) as session:

@@ -1,0 +1,112 @@
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	receive(receive)
+	analyze(analyze)
+	route(route)
+	decompose(decompose)
+	retrieve(retrieve)
+	assess(assess)
+	reformulate(reformulate)
+	generate(generate)
+	verify(verify)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> receive;
+	analyze -. &nbsp;end&nbsp; .-> __end__;
+	analyze -.-> assess;
+	analyze -.-> decompose;
+	analyze -.-> generate;
+	analyze -.-> receive;
+	analyze -.-> reformulate;
+	analyze -.-> retrieve;
+	analyze -.-> route;
+	analyze -.-> verify;
+	assess -. &nbsp;end&nbsp; .-> __end__;
+	assess -.-> analyze;
+	assess -.-> decompose;
+	assess -.-> generate;
+	assess -.-> receive;
+	assess -.-> reformulate;
+	assess -.-> retrieve;
+	assess -.-> route;
+	assess -.-> verify;
+	decompose -. &nbsp;end&nbsp; .-> __end__;
+	decompose -.-> analyze;
+	decompose -.-> assess;
+	decompose -.-> generate;
+	decompose -.-> receive;
+	decompose -.-> reformulate;
+	decompose -.-> retrieve;
+	decompose -.-> route;
+	decompose -.-> verify;
+	generate -. &nbsp;end&nbsp; .-> __end__;
+	generate -.-> analyze;
+	generate -.-> assess;
+	generate -.-> decompose;
+	generate -.-> receive;
+	generate -.-> reformulate;
+	generate -.-> retrieve;
+	generate -.-> route;
+	generate -.-> verify;
+	receive -. &nbsp;end&nbsp; .-> __end__;
+	receive -.-> analyze;
+	receive -.-> assess;
+	receive -.-> decompose;
+	receive -.-> generate;
+	receive -.-> reformulate;
+	receive -.-> retrieve;
+	receive -.-> route;
+	receive -.-> verify;
+	reformulate -. &nbsp;end&nbsp; .-> __end__;
+	reformulate -.-> analyze;
+	reformulate -.-> assess;
+	reformulate -.-> decompose;
+	reformulate -.-> generate;
+	reformulate -.-> receive;
+	reformulate -.-> retrieve;
+	reformulate -.-> route;
+	reformulate -.-> verify;
+	retrieve -. &nbsp;end&nbsp; .-> __end__;
+	retrieve -.-> analyze;
+	retrieve -.-> assess;
+	retrieve -.-> decompose;
+	retrieve -.-> generate;
+	retrieve -.-> receive;
+	retrieve -.-> reformulate;
+	retrieve -.-> route;
+	retrieve -.-> verify;
+	route -. &nbsp;end&nbsp; .-> __end__;
+	route -.-> analyze;
+	route -.-> assess;
+	route -.-> decompose;
+	route -.-> generate;
+	route -.-> receive;
+	route -.-> reformulate;
+	route -.-> retrieve;
+	route -.-> verify;
+	verify -. &nbsp;end&nbsp; .-> __end__;
+	verify -.-> analyze;
+	verify -.-> assess;
+	verify -.-> decompose;
+	verify -.-> generate;
+	verify -.-> receive;
+	verify -.-> reformulate;
+	verify -.-> retrieve;
+	verify -.-> route;
+	analyze -.-> analyze;
+	assess -.-> assess;
+	decompose -.-> decompose;
+	generate -.-> generate;
+	receive -.-> receive;
+	reformulate -.-> reformulate;
+	retrieve -.-> retrieve;
+	route -.-> route;
+	verify -.-> verify;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc
+

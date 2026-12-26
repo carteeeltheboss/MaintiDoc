@@ -24,8 +24,8 @@ class MaintenanceRequest:
     incident_code: str | None = None
 
 
-def route_question(conn, query: str, workflow: DocumentWorkflow | None) -> dict:
-    """Deterministic demonstration routing; only a draft can be prepared from language."""
+def classify_request(conn, query: str) -> MaintenanceRequest | dict:
+    """Classify language without running a tool or drafting a ticket."""
     if not query.strip() or len(query) > 2000:
         raise MaintenanceError("Provide a question of 1 to 2000 characters")
     words = set(re.findall(r"\w+", query.casefold()))
@@ -36,8 +36,7 @@ def route_question(conn, query: str, workflow: DocumentWorkflow | None) -> dict:
     tickets = bool(words & {"ticket", "tickets"}) and bool(words & {"ouvert", "ouverts", "open"})
     document = bool(words & {"manuel", "document", "manual", "figure", "schéma", "diagram"})
     if not (drafting or history or tickets):
-        return {**route_request(conn, MaintenanceRequest("document", question=query), workflow),
-                "router": "deterministic_rules"}
+        return MaintenanceRequest("document", question=query)
     codes = identifiers(query)
     with conn.transaction():
         equipment = conn.execute(
@@ -52,11 +51,18 @@ def route_question(conn, query: str, workflow: DocumentWorkflow | None) -> dict:
         return {"synthetic": True, "router": "deterministic_rules", "status": "needs_clarification",
                 "reason": "Provide one incident code"}
     route = "prepare" if drafting else "combined" if document or (history and tickets) else "history" if history else "tickets"
-    result = route_request(conn, MaintenanceRequest(
+    return MaintenanceRequest(
         route, equipment_id, query if document else None,
         incident_code=incident_codes[0] if incident_codes else None,
-    ), workflow)
-    return {**result, "router": "deterministic_rules"}
+    )
+
+
+def route_question(conn, query: str, workflow: DocumentWorkflow | None) -> dict:
+    """Deterministic demonstration routing; only a draft can be prepared from language."""
+    request = classify_request(conn, query)
+    if isinstance(request, dict):
+        return request
+    return {**route_request(conn, request, workflow), "router": "deterministic_rules"}
 
 
 def route_request(conn, request: MaintenanceRequest, workflow: DocumentWorkflow | None = None) -> dict:

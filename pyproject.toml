@@ -19,7 +19,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-maintidoc = ["migrations/*.sql", "web.html", "about.html"]
+maintidoc = ["migrations/*.sql", "web.html", "about.html", "workspace.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

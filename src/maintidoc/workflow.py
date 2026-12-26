@@ -64,13 +64,14 @@ class WorkflowState:
 class Workflow:
     def __init__(
         self, retrieval: Callable[[str, str], RetrievalResult], provider: LanguageProvider | None,
-        *, max_retries: int = 1, evidence_limit: int = 12,
+        *, max_retries: int = 1, evidence_limit: int = 12, strict_identifiers: bool = False,
     ):
         if not 0 <= max_retries <= 3 or not 4 <= evidence_limit <= 20:
             raise ValueError("Invalid workflow limits")
         self.retrieval = retrieval
         self.provider = provider
         self.max_retries = max_retries
+        self.strict_identifiers = strict_identifiers
         self.evidence_limit = evidence_limit
         self.transition_budget = 12 + 3 * max_retries
 
@@ -150,6 +151,10 @@ class Workflow:
         unique = {}
         revisions = {}
         for result in state.retrieved:
+            if self.strict_identifiers and result.reason == "no_exact_identifier":
+                state.assessment = "insufficient"
+                self._finish(state, "insufficient_evidence", "no_exact_identifier")
+                return
             if result.status == "needs_clarification":
                 state.assessment = "ambiguous"
                 self._finish(state, "needs_clarification", "retrieval_ambiguous")

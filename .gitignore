@@ -9,6 +9,7 @@ __pycache__/
 build/
 dist/
 .local/
-/scripts/whatsapp-link/node_modules/
 data/manuals/
 data/extracted/
+/scripts/discord/node_modules/
+/mlruns/
