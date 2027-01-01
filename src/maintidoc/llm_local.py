@@ -1,4 +1,4 @@
-"""OpenAI-compatible chat completions on an explicitly configured loopback endpoint."""
+"""OpenAI-compatible chat completions on a loopback or private Compose endpoint."""
 
 import json
 import os
@@ -22,7 +22,7 @@ class LocalChatProvider:
         endpoint = urlsplit(url)
         if (
             endpoint.scheme != "http"
-            or endpoint.hostname not in {"localhost", "127.0.0.1", "::1"}
+            or endpoint.hostname not in {"localhost", "127.0.0.1", "::1", "llama"}
             or endpoint.username is not None
             or endpoint.password is not None
             or endpoint.query

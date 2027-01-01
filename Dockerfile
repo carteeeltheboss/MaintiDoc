@@ -17,4 +17,4 @@ ENV PYTHONPATH=/app/src \
     HF_HUB_DISABLE_TELEMETRY=1 \
     PYTHONUNBUFFERED=1
 
-CMD ["sh", "-c", "python -m maintidoc migrate && uvicorn maintidoc.web:app --host 0.0.0.0 --port 8765 --ws-max-size 31457280"]
+CMD ["sh", "-c", "python -m maintidoc migrate && python scripts/index_default_manual.py && uvicorn maintidoc.web:app --host 0.0.0.0 --port 8765 --ws-max-size 31457280"]

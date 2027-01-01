@@ -49,11 +49,12 @@ with CPU-only inference. It has no NVIDIA runtime or GPU requirement. The
 Windows `llama-server.exe` is not used by this mode. Qwen works on CPU but
 responses will be slower than on the RTX workstation.
 
-Copy the Qwen model and projector into the ignored `.local/llm` folder. Keep
-the E5, CLIP and mMARCO checkpoints in `.local/models`, OCR files in
-`.local/tessdata`, and the SAN manual under `data/manuals`. Set the model file
-names and app/database secrets in `.env`. Nothing in these folders is included
-in the Docker build context or Git.
+The default SAN manual is included in the repository and indexed automatically
+on first startup. Copy the Qwen model and projector into the ignored
+`.local/llm` folder. Keep the E5, CLIP and mMARCO checkpoints in `.local/models`
+and OCR files in `.local/tessdata`. Set model file names and app/database
+secrets in `.env`. Model folders are excluded from the Docker build context
+and Git.
 
 ```powershell
 docker compose up --build -d

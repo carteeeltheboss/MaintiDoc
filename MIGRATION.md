@@ -1,6 +1,6 @@
 # Move MaintiDoc to another machine
 
-This repository contains the application and synthetic examples. Runtime secrets, the SAN manual, model weights, local inference binaries, and the PostgreSQL data volume are machine-local and are not committed to Git.
+This repository contains the application, synthetic examples, and the default public SAN manual. Runtime secrets, model weights, local inference binaries, private manuals, and the PostgreSQL data volume are machine-local and are not committed to Git.
 
 The model files already on this computer are grouped under `.local`. Copy them using the checklist in [MODEL_TRANSFER.md](MODEL_TRANSFER.md); this avoids downloading the model weights again.
 
@@ -35,7 +35,7 @@ Set `MAINTIDOC_MEDIA_PYTHON`, `WHISPER_MODEL`, `KOKORO_MODEL`, and `KOKORO_VOICE
 
 For document search, copy the compatible local embedding, image, and reranker model directories into `.local/models` (the expected folders are `e5`, `clip-image`, `clip-text`, and `reranker`). Copy Tesseract language data into `.local/tessdata` if OCR is needed. Startup uses local model assets and disables Hugging Face runtime downloads.
 
-Copy the authorized SAN manual to `data/manuals/Manuel_Maintenance_SAN_Projet_Integrateur.pdf` if you need that corpus. The manual is intentionally excluded from Git. Synthetic examples under `corpus/synthetic` are tracked and clearly labeled.
+The default SAN manual is tracked at `data/manuals/Manuel_Maintenance_SAN_Projet_Integrateur.pdf`; startup indexes it automatically if the database does not already contain it. Additional private manuals remain local and should not be committed. Synthetic examples under `corpus/synthetic` are tracked and clearly labeled.
 
 If publishing an adapter, keep it private and configure the exact local GGUF path with the optional `-LoraAdapter` startup argument. Fine-tuning itself has not been run.
 

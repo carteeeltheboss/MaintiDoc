@@ -3,8 +3,9 @@
 ## Docker Compose migration
 
 - Added a full Windows 11/Docker Desktop CPU-only Compose path for PostgreSQL, the API, Streamlit, llama.cpp/Qwen, and browser media, with an optional Cloudflare Quick Tunnel. The existing `start.ps1` workflow remains available.
-- Added `.dockerignore` so secrets, manuals, model weights, and local environments are not sent as build context. Added `MIGRATION.md` with setup, model placement, secrets, and database transfer steps.
+- Added `.dockerignore` so secrets, private manuals, model weights, and local environments are not sent as build context. The default public SAN manual is tracked and indexed automatically on first startup. Added migration and model transfer guides.
 - `docker compose up --build -d` passed. PostgreSQL is healthy; API, Streamlit, media, and CPU llama.cpp/Qwen are running. A Qwen completion returned `READY`; E5, CLIP, and mMARCO loaded in the API. Kokoro returned Ogg audio and Faster-Whisper returned a nonempty French transcript. The Linux media dependencies were adjusted to use available CPU wheels.
+- `/api/library` now returns the bundled SAN manual with 9 pages. The Compose llama service name is allowed by the local LLM endpoint validator. Default indexing skips already-indexed copies and seeds fresh databases.
 
 ## MaintiDoc-Qwen2.5-VL-3B-LoRA
 

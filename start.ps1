@@ -49,6 +49,8 @@ try {
     if ($LASTEXITCODE) { throw 'PostgreSQL did not start.' }
     & $python -m dotenv -f .env run -- $python -m maintidoc migrate
     if ($LASTEXITCODE) { throw 'Database migration failed.' }
+    & $python -m dotenv -f .env run -- $python scripts/index_default_manual.py
+    if ($LASTEXITCODE) { throw 'Default manual indexing failed.' }
     New-Item -ItemType Directory -Force .local/startup | Out-Null
     if ($Qwen) {
         function LocalSetting($name) {
