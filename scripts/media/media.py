@@ -1,4 +1,4 @@
-"""Local CPU audio and recorded-video preparation for the Discord adapter."""
+"""Local CPU audio and recorded-video processing for the browser workspace."""
 import io
 import os
 from functools import lru_cache
@@ -23,7 +23,7 @@ app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 @app.middleware("http")
 async def authorize(request, call_next):
     if request.url.path != "/health":
-        token = os.environ.get("MAINTIDOC_DISCORD_API_TOKEN", "")
+        token = os.environ.get("MAINTIDOC_MEDIA_API_TOKEN", "")
         supplied = request.headers.get("authorization", "").encode()
         if not token or not compare_digest(supplied, f"Bearer {token}".encode()):
             return Response(status_code=401)

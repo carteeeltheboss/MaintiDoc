@@ -58,7 +58,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-maintidoc}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       MAINTIDOC_IDENTITIES: ${MAINTIDOC_IDENTITIES:?Set MAINTIDOC_IDENTITIES in .env}
-      MAINTIDOC_DISCORD_API_TOKEN: ${MAINTIDOC_DISCORD_API_TOKEN:-}
+      MAINTIDOC_MEDIA_API_TOKEN: ${MAINTIDOC_MEDIA_API_TOKEN:-}
+      MAINTIDOC_MEDIA_URL: http://media:8780
       MAINTIDOC_LLM_BASE_URL: http://llama:8080/v1
       MAINTIDOC_LLM_MODEL: qwen-local
       MAINTIDOC_LLM_API_KEY: ""
@@ -92,13 +93,12 @@ services:
         condition: service_started
     restart: unless-stopped
   media:
-    profiles: [discord]
     build:
       context: .
-      dockerfile: scripts/discord/Dockerfile.media
+      dockerfile: scripts/media/Dockerfile
     command: ["uvicorn", "media:app", "--host", "0.0.0.0", "--port", "8780"]
     environment:
-      MAINTIDOC_DISCORD_API_TOKEN: ${MAINTIDOC_DISCORD_API_TOKEN:?Set MAINTIDOC_DISCORD_API_TOKEN in .env}
+      MAINTIDOC_MEDIA_API_TOKEN: ${MAINTIDOC_MEDIA_API_TOKEN:-}
       WHISPER_MODEL: /models/whisper-base
       KOKORO_MODEL: /models/kokoro-v1.0.onnx
       KOKORO_VOICES: /models/voices-v1.0.bin
@@ -108,27 +108,6 @@ services:
       - "8780"
     depends_on:
       api:
-        condition: service_started
-    restart: unless-stopped
-  discord:
-    profiles: [discord]
-    build:
-      context: .
-      dockerfile: scripts/discord/Dockerfile
-    environment:
-      DISCORD_TOKEN: ${DISCORD_TOKEN:?Set DISCORD_TOKEN in .env}
-      DISCORD_USER_ID: ${DISCORD_USER_ID:?Set DISCORD_USER_ID in .env}
-      DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:-}
-      DISCORD_CHANNEL_ID: ${DISCORD_CHANNEL_ID:-}
-      MAINTIDOC_DISCORD_API_TOKEN: ${MAINTIDOC_DISCORD_API_TOKEN:?Set MAINTIDOC_DISCORD_API_TOKEN in .env}
-      MAINTIDOC_DISCORD_DOCUMENT: ${MAINTIDOC_DISCORD_DOCUMENT:-manuals/Manuel_Maintenance_SAN_Projet_Integrateur.pdf}
-      MAINTIDOC_API_URL: http://api:8765
-      MAINTIDOC_MEDIA_URL: http://media:8780
-      MAINTIDOC_DISCORD_VOICE_DEBUG: ${MAINTIDOC_DISCORD_VOICE_DEBUG:-0}
-    depends_on:
-      api:
-        condition: service_started
-      media:
         condition: service_started
     restart: unless-stopped
   cloudflared:

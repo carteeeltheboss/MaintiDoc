@@ -50,10 +50,11 @@ async def live_ticket(request):
 
 
 def media_call(path, data, content_type="application/octet-stream"):
-    token = os.environ.get("MAINTIDOC_DISCORD_API_TOKEN", "")
+    token = os.environ.get("MAINTIDOC_MEDIA_API_TOKEN", "")
     if not token:
         raise HTTPException(503, "Audio and video service is unavailable.")
-    request = Request("http://127.0.0.1:8780" + path, data, {
+    base_url = os.environ.get("MAINTIDOC_MEDIA_URL", "http://127.0.0.1:8780").rstrip("/")
+    request = Request(base_url + path, data, {
         "Authorization": f"Bearer {token}", "Content-Type": content_type,
     })
     try:

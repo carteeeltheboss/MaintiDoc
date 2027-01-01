@@ -1,6 +1,6 @@
 # MaintiDoc
 
-Moving this project to another computer? Follow the [machine migration guide](MIGRATION.md) before starting the application.
+Moving this project to another computer? Follow the [machine migration guide](MIGRATION.md) and [copy the existing model files](MODEL_TRANSFER.md) before starting the application.
 
 ## Optional fine-tuning
 
@@ -18,7 +18,7 @@ model files can be reused. The application and model ports bind to loopback.
    It is a JSON object keyed by username. Each identity has `role`,
    `secret` (at least 24 characters), and `documents` (exact document source
    keys or `["*"]`). Roles are `viewer`, `technician`, `approver`, and `admin`.
-   Use a separate identity and scoped secret for Discord.
+   Use separate identities with only the access each person needs.
 2. Keep the configured local language server running. To use an alternate
    local endpoint, explicitly set `MAINTIDOC_LLM_BASE_URL` and
    `MAINTIDOC_LLM_MODEL`. The optional `MAINTIDOC_VISION_*` settings select
@@ -60,17 +60,18 @@ docker compose up --build -d
 
 The first build downloads container images and Python packages. It does not
 download model weights. Open `http://127.0.0.1:8765/app` or
-`http://127.0.0.1:8501`. Add `--profile discord` for the bot and media worker,
-or `--profile remote` for a temporary Cloudflare Quick Tunnel:
+`http://127.0.0.1:8501`. Add `--profile remote` for a temporary Cloudflare
+Quick Tunnel:
 
 ```powershell
-docker compose --profile discord --profile remote up --build -d
+docker compose --profile remote up --build -d
 docker compose ps
 docker compose logs -f api llama
 docker compose down
 ```
 
-Discord voice files go in `.local/media-models`: `whisper-base/model.bin`,
+For browser audio and video, set a unique `MAINTIDOC_MEDIA_API_TOKEN` in
+`.env` and put media files in `.local/media-models`: `whisper-base/model.bin`,
 `kokoro-v1.0.onnx`, and `voices-v1.0.bin`. The tunnel URL appears in
 `docker compose logs cloudflared`. Only the app port is published on localhost;
 PostgreSQL, Qwen, and media stay on the private Compose network. `docker
@@ -85,27 +86,6 @@ decision with that operator credential and the current draft revision. The
 approval and subsequent MCP write are recorded by the maintenance database.
 Equipment records and tickets supplied by this repository are demonstration
 data.
-
-## Discord
-
-Set `DISCORD_TOKEN`, `DISCORD_USER_ID`, and the scoped
-`MAINTIDOC_DISCORD_API_TOKEN` in `.env`. Set the document and local media paths
-using `.env.example`. `DISCORD_GUILD_ID` registers commands for one server.
-`DISCORD_CHANNEL_ID` is optional. Otherwise use DMs or mention the bot.
-Enable Message Content Intent and invite the bot with the `bot` and
-`applications.commands` scopes and text, attachment, Connect and Speak
-permissions. Run the startup command with `-Discord`. Install the locked
-client dependencies from the cached npm artifacts with
-`npm ci --offline --prefix scripts/discord --cache C:/AI/DiscordAssistant/.cache/npm`.
-
-The bot supports `/join`, `/leave`, `/reset`, `/status`,
-`!history EQUIPMENT`, `!tickets EQUIPMENT`, and
-`!prepare EQUIPMENT Title | Description`. Guild messages receive their
-answers by DM. Live calls require a voice channel occupied by the owner alone
-and end if someone else joins. Approve drafts from the
-authenticated Streamlit review form. Recorded video is sampled into stills
-from the first twelve seconds. Discord does not expose native live video
-reception through this bot interface.
 
 ## Evaluation
 

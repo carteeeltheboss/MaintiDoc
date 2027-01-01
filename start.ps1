@@ -1,4 +1,4 @@
-param([switch]$Discord, [switch]$ApiOnly, [switch]$Qwen, [switch]$Remote, [switch]$Web, [string]$LoraAdapter)
+param([switch]$ApiOnly, [switch]$Qwen, [switch]$Remote, [switch]$Web, [string]$LoraAdapter)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 $api = $null
@@ -77,11 +77,11 @@ try {
     if ($Remote) { $env:MAINTIDOC_REMOTE_HOSTS = '*.trycloudflare.com' }
     $api = Start-Process -FilePath $python -ArgumentList '-m','uvicorn','maintidoc.web:app','--host','127.0.0.1','--port','8765','--ws-max-size','31457280','--env-file','.env' -PassThru -WindowStyle Hidden -RedirectStandardOutput .local/startup/api.out.log -RedirectStandardError .local/startup/api.err.log
     Wait-Local 'http://127.0.0.1:8765/health' $api
-    if ($Discord -or $Web -or $Remote) {
+    if ($Web -or $Remote) {
         $mediaPython = node --env-file=.env -p 'process.env.MAINTIDOC_MEDIA_PYTHON'
         if (!(Test-Path -LiteralPath $mediaPython)) { throw 'Configure MAINTIDOC_MEDIA_PYTHON in .env.' }
         if (Get-NetTCPConnection -State Listen -LocalPort 8780 -ErrorAction SilentlyContinue) { throw 'Port 8780 is already in use.' }
-        $media = Start-Process -FilePath $mediaPython -ArgumentList '-m','uvicorn','media:app','--app-dir','scripts/discord','--host','127.0.0.1','--port','8780','--env-file','.env' -PassThru -WindowStyle Hidden -RedirectStandardOutput .local/startup/media.out.log -RedirectStandardError .local/startup/media.err.log
+        $media = Start-Process -FilePath $mediaPython -ArgumentList '-m','uvicorn','media:app','--app-dir','scripts/media','--host','127.0.0.1','--port','8780','--env-file','.env' -PassThru -WindowStyle Hidden -RedirectStandardOutput .local/startup/media.out.log -RedirectStandardError .local/startup/media.err.log
         Wait-Local 'http://127.0.0.1:8780/health' $media
     }
     if ($Remote) {
@@ -98,13 +98,7 @@ try {
     Write-Host 'Local workspace http://127.0.0.1:8765/app'
     $streamlitArgs = @('-m','streamlit','run','scripts/streamlit_app.py','--server.address','127.0.0.1',
         '--server.port','8501','--server.headless','true','--browser.gatherUsageStats','false')
-    if ($Discord) {
-        if (!$ApiOnly) {
-            $streamlit = Start-Process -FilePath $python -ArgumentList $streamlitArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput .local/startup/streamlit.out.log -RedirectStandardError .local/startup/streamlit.err.log
-            Wait-Local 'http://127.0.0.1:8501/_stcore/health' $streamlit
-        }
-        & node --use-system-ca scripts/discord/bot.mjs
-    } elseif ($ApiOnly) {
+    if ($ApiOnly) {
         Write-Host 'MaintiDoc API available on http://127.0.0.1:8765.'
         while (!$api.HasExited) { Start-Sleep -Seconds 1 }
     } else {

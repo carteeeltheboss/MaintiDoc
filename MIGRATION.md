@@ -2,9 +2,11 @@
 
 This repository contains the application and synthetic examples. Runtime secrets, the SAN manual, model weights, local inference binaries, and the PostgreSQL data volume are machine-local and are not committed to Git.
 
+The model files already on this computer are grouped under `.local`. Copy them using the checklist in [MODEL_TRANSFER.md](MODEL_TRANSFER.md); this avoids downloading the model weights again.
+
 ## 1. Clone and install prerequisites
 
-On Windows 11, install Git, Docker Desktop, Node.js 22 or newer, Python 3.11, and `uv`. Install FFmpeg and make `ffmpeg.exe` available on `PATH` if using Discord audio or video. Start Docker Desktop.
+On Windows 11, install Git, Docker Desktop, Python 3.11, and `uv`. Start Docker Desktop. FFmpeg is bundled with the media package used by browser audio/video.
 
 ```powershell
 git clone https://github.com/carteeeltheboss/MaintiDoc.git
@@ -12,18 +14,24 @@ Set-Location MaintiDoc
 Copy-Item .env.example .env
 uv venv --python 3.11 .local/run-env
 uv pip sync --python .local/run-env/Scripts/python.exe requirements-runtime.lock
-npm ci --prefix scripts/discord
 ```
 
 The first dependency install needs internet unless the exact wheels and npm packages have been cached. Do not copy a Python virtual environment from the old computer. Recreate it on the destination machine.
 
 ## 2. Configure secrets and local paths
 
-Edit `.env` on the destination machine. Set a new PostgreSQL password and configure `MAINTIDOC_IDENTITIES` with new, locally generated secrets. Do not copy credentials into Git, this guide, or screenshots. If using Discord, provide a bot token and the intended user ID there.
+Edit `.env` on the destination machine. Set a new PostgreSQL password and configure `MAINTIDOC_IDENTITIES` with new, locally generated secrets. Generate a separate `MAINTIDOC_MEDIA_API_TOKEN` for browser media. Do not copy credentials into Git, this guide, or screenshots.
 
 For `start.ps1 -Qwen`, set `MAINTIDOC_LLAMA_SERVER`, `MAINTIDOC_QWEN_MODEL`, and `MAINTIDOC_QWEN_MMPROJ` to files on the destination machine. Copy the llama.cpp CUDA build, Qwen GGUF, and matching vision projector separately. Keep them outside the Git repository where possible.
 
-For Discord voice, set `MAINTIDOC_MEDIA_PYTHON`, `WHISPER_MODEL`, `KOKORO_MODEL`, and `KOKORO_VOICES` to valid local paths. Install the media dependencies from `scripts/discord/requirements-media.lock` in the chosen media Python environment. The Discord bot also requires the local audio worker at port 8780, which the launcher starts automatically.
+For Windows browser audio/video, create a media environment and install its locked dependencies:
+
+```powershell
+uv venv --python 3.11 .local/media-env
+uv pip sync --python .local/media-env/Scripts/python.exe scripts/media/requirements.lock
+```
+
+Set `MAINTIDOC_MEDIA_PYTHON`, `WHISPER_MODEL`, `KOKORO_MODEL`, and `KOKORO_VOICES` in `.env`. Copy the media model files into `.local/media-models`. Start with `-Web` or `-Remote` to run the local media worker.
 
 For document search, copy the compatible local embedding, image, and reranker model directories into `.local/models` (the expected folders are `e5`, `clip-image`, `clip-text`, and `reranker`). Copy Tesseract language data into `.local/tessdata` if OCR is needed. Startup uses local model assets and disables Hugging Face runtime downloads.
 
@@ -37,23 +45,23 @@ If publishing an adapter, keep it private and configure the exact local GGUF pat
 powershell -ExecutionPolicy Bypass -File .\start.ps1 -Qwen
 ```
 
-Open the local web workspace at `http://127.0.0.1:8765/app` and Streamlit at `http://127.0.0.1:8501`. Add `-Discord` to launch the Discord bot and media worker, and add `-Remote` to create a temporary Cloudflare Quick Tunnel. For example:
+Open the local web workspace at `http://127.0.0.1:8765/app` and Streamlit at `http://127.0.0.1:8501`. Add `-Remote` to create a temporary Cloudflare Quick Tunnel. For example:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\start.ps1 -Qwen -Discord -Remote
+powershell -ExecutionPolicy Bypass -File .\start.ps1 -Qwen -Remote
 ```
 
 The tunnel URL is printed by the launcher and changes when the tunnel restarts. PostgreSQL, the API, and inference services bind to loopback; do not expose their ports directly.
 
 ### Docker Compose option
 
-On the destination Windows 11 machine, Docker Desktop needs its WSL 2 backend and a current NVIDIA Windows driver with GPU access enabled for Linux containers. Put Qwen and its projector under `.local/llm` using the two filenames from `.env`. Put E5, CLIP, mMARCO, and Tesseract assets in the folders above. For Discord, put Faster-Whisper at `.local/media-models/whisper-base`, and Kokoro plus its voice file at `.local/media-models/kokoro-v1.0.onnx` and `.local/media-models/voices-v1.0.bin`.
+On the destination Windows 11 machine, Docker Desktop needs its WSL 2 backend and a current NVIDIA Windows driver with GPU access enabled for Linux containers. Put Qwen and its projector under `.local/llm` using the two filenames from `.env`. Put E5, CLIP, mMARCO, and Tesseract assets in the folders above. Put Faster-Whisper at `.local/media-models/whisper-base`, and Kokoro plus its voice file at `.local/media-models/kokoro-v1.0.onnx` and `.local/media-models/voices-v1.0.bin`.
 
 ```powershell
 docker compose up --build -d
 ```
 
-Use `--profile discord` for Discord and audio, and `--profile remote` for a temporary Cloudflare tunnel. The first build downloads container images and Python packages, but model weights remain local. Stop with `docker compose down` to preserve the database volume.
+Media starts with the other Compose services. Use `--profile remote` for a temporary Cloudflare tunnel. The first build downloads container images and Python packages, but model weights remain local. Stop with `docker compose down` to preserve the database volume.
 
 ## 4. Move existing database contents (optional)
 
