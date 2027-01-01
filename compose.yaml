@@ -15,5 +15,129 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+  llama:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda12-b11058
+    command:
+      - -m
+      - /models/${MAINTIDOC_QWEN_MODEL_FILE:-Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf}
+      - --mmproj
+      - /models/${MAINTIDOC_QWEN_MMPROJ_FILE:-mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - -c
+      - "4096"
+      - -np
+      - "1"
+      - -ngl
+      - "99"
+      - --alias
+      - qwen-local
+      - --offline
+    volumes:
+      - ./.local/llm:/models:ro
+    expose:
+      - "8080"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-maintidoc}
+      POSTGRES_USER: ${POSTGRES_USER:-maintidoc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      MAINTIDOC_IDENTITIES: ${MAINTIDOC_IDENTITIES:?Set MAINTIDOC_IDENTITIES in .env}
+      MAINTIDOC_DISCORD_API_TOKEN: ${MAINTIDOC_DISCORD_API_TOKEN:-}
+      MAINTIDOC_LLM_BASE_URL: http://llama:8080/v1
+      MAINTIDOC_LLM_MODEL: qwen-local
+      MAINTIDOC_LLM_API_KEY: ""
+      MAINTIDOC_LLM_MAX_TOKENS: ${MAINTIDOC_LLM_MAX_TOKENS:-384}
+      MAINTIDOC_VISION_BASE_URL: http://llama:8080/v1
+      MAINTIDOC_VISION_MODEL: qwen-local
+      MAINTIDOC_REMOTE_HOSTS: "api ${MAINTIDOC_REMOTE_HOSTS:-*.trycloudflare.com}"
+    volumes:
+      - ./.local/models:/app/.local/models:ro
+      - ./.local/tessdata:/app/.local/tessdata:ro
+      - ./data:/app/data
+    ports:
+      - "127.0.0.1:8765:8765"
+    depends_on:
+      db:
+        condition: service_healthy
+      llama:
+        condition: service_started
+    restart: unless-stopped
+  streamlit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["streamlit", "run", "scripts/streamlit_app.py", "--server.address", "0.0.0.0", "--server.port", "8501", "--server.headless", "true", "--browser.gatherUsageStats", "false"]
+    environment:
+      MAINTIDOC_WEB_URL: http://127.0.0.1:8765
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      api:
+        condition: service_started
+    restart: unless-stopped
+  media:
+    profiles: [discord]
+    build:
+      context: .
+      dockerfile: scripts/discord/Dockerfile.media
+    command: ["uvicorn", "media:app", "--host", "0.0.0.0", "--port", "8780"]
+    environment:
+      MAINTIDOC_DISCORD_API_TOKEN: ${MAINTIDOC_DISCORD_API_TOKEN:?Set MAINTIDOC_DISCORD_API_TOKEN in .env}
+      WHISPER_MODEL: /models/whisper-base
+      KOKORO_MODEL: /models/kokoro-v1.0.onnx
+      KOKORO_VOICES: /models/voices-v1.0.bin
+    volumes:
+      - ./.local/media-models:/models:ro
+    expose:
+      - "8780"
+    depends_on:
+      api:
+        condition: service_started
+    restart: unless-stopped
+  discord:
+    profiles: [discord]
+    build:
+      context: .
+      dockerfile: scripts/discord/Dockerfile
+    environment:
+      DISCORD_TOKEN: ${DISCORD_TOKEN:?Set DISCORD_TOKEN in .env}
+      DISCORD_USER_ID: ${DISCORD_USER_ID:?Set DISCORD_USER_ID in .env}
+      DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:-}
+      DISCORD_CHANNEL_ID: ${DISCORD_CHANNEL_ID:-}
+      MAINTIDOC_DISCORD_API_TOKEN: ${MAINTIDOC_DISCORD_API_TOKEN:?Set MAINTIDOC_DISCORD_API_TOKEN in .env}
+      MAINTIDOC_DISCORD_DOCUMENT: ${MAINTIDOC_DISCORD_DOCUMENT:-manuals/Manuel_Maintenance_SAN_Projet_Integrateur.pdf}
+      MAINTIDOC_API_URL: http://api:8765
+      MAINTIDOC_MEDIA_URL: http://media:8780
+      MAINTIDOC_DISCORD_VOICE_DEBUG: ${MAINTIDOC_DISCORD_VOICE_DEBUG:-0}
+    depends_on:
+      api:
+        condition: service_started
+      media:
+        condition: service_started
+    restart: unless-stopped
+  cloudflared:
+    profiles: [remote]
+    image: cloudflare/cloudflared:2026.12.2
+    command: ["tunnel", "--no-autoupdate", "--url", "http://api:8765"]
+    depends_on:
+      api:
+        condition: service_started
+    restart: unless-stopped
 volumes:
   postgres-data:

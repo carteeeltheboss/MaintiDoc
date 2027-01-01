@@ -1,0 +1,20 @@
+.git
+.env
+.env.*
+.local
+.venv
+.uv-cache
+.pytest_cache
+.maintidoc-pytest-tmp
+__pycache__
+*.py[cod]
+*.egg-info
+build
+dist
+data
+corpus
+finetuning
+follow up
+tests
+mlruns
+scripts/discord/node_modules

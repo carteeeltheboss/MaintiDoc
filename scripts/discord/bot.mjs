@@ -1,4 +1,5 @@
 import { Readable } from 'node:stream';
+import { existsSync } from 'node:fs';
 import {
   ChannelType, Client, Events, GatewayIntentBits, MessageFlags, Partials,
 } from 'discord.js';
@@ -8,7 +9,7 @@ import {
 } from '@discordjs/voice';
 import OpusScript from 'opusscript';
 
-process.loadEnvFile('.env');
+if (existsSync('.env')) process.loadEnvFile('.env');
 const { DISCORD_TOKEN: token, DISCORD_USER_ID: owner, DISCORD_GUILD_ID: guildId,
   DISCORD_CHANNEL_ID: textChannel } = process.env;
 if ((process.env.MAINTIDOC_MOCK_DISCORD !== '1' && !token) || !/^\d{17,20}$/.test(owner ?? '')) {
@@ -16,8 +17,8 @@ if ((process.env.MAINTIDOC_MOCK_DISCORD !== '1' && !token) || !/^\d{17,20}$/.tes
   process.exit(1);
 }
 
-const backend = 'http://127.0.0.1:8765';
-const mediaBackend = 'http://127.0.0.1:8780';
+const backend = process.env.MAINTIDOC_API_URL ?? 'http://127.0.0.1:8765';
+const mediaBackend = process.env.MAINTIDOC_MEDIA_URL ?? 'http://127.0.0.1:8780';
 const serviceToken = process.env.MAINTIDOC_DISCORD_API_TOKEN;
 const defaultDocument = process.env.MAINTIDOC_DISCORD_DOCUMENT;
 const previous = new Map();

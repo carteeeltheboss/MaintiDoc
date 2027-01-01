@@ -1,5 +1,11 @@
 # MaintiDoc status
 
+## Docker Compose migration
+
+- Added a full Windows 11/Docker Desktop Compose path for PostgreSQL, the API, Streamlit, CUDA llama.cpp/Qwen, and optional Discord/media and Cloudflare Quick Tunnel profiles. The existing `start.ps1` workflow remains available.
+- Added `.dockerignore` so secrets, manuals, model weights, and local environments are not sent as build context. Added `MIGRATION.md` with setup, model placement, secrets, and database transfer steps.
+- `docker compose config -q`, `node --check scripts/discord/bot.mjs`, and `git diff --check` passed. Container images were not built and GPU passthrough was not tested on a second Windows machine.
+
 ## MaintiDoc-Qwen2.5-VL-3B-LoRA
 
 - Published the pipeline to the [private Hugging Face repository](https://huggingface.co/carteeeltheboss/MaintiDoc-Qwen2.5-VL-3B-LoRA) at commit `937dca0b1ed8`. Verified all 35 files against the upload allowlist and local hashes. Unauthenticated access was denied.

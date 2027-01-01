@@ -1,0 +1,19 @@
+FROM python:3.11-slim-bookworm
+
+WORKDIR /app
+COPY requirements-runtime.lock /tmp/requirements-runtime.lock
+RUN python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch==2.9.1+cpu" \
+    && sed -e '/^pywin32==/d' -e '/^torch==/d' /tmp/requirements-runtime.lock > /tmp/requirements-linux.lock \
+    && python -m pip install --no-cache-dir -r /tmp/requirements-linux.lock
+
+COPY pyproject.toml README.md ./
+COPY src ./src
+COPY scripts ./scripts
+
+ENV PYTHONPATH=/app/src \
+    HF_HUB_OFFLINE=1 \
+    TRANSFORMERS_OFFLINE=1 \
+    HF_HUB_DISABLE_TELEMETRY=1 \
+    PYTHONUNBUFFERED=1
+
+CMD ["sh", "-c", "python -m maintidoc migrate && uvicorn maintidoc.web:app --host 0.0.0.0 --port 8765 --ws-max-size 31457280"]
