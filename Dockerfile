@@ -3,8 +3,9 @@ FROM python:3.11-slim-bookworm
 WORKDIR /app
 COPY requirements-runtime.lock /tmp/requirements-runtime.lock
 RUN python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch==2.9.1+cpu" \
-    && sed -e '/^pywin32==/d' -e '/^torch==/d' /tmp/requirements-runtime.lock > /tmp/requirements-linux.lock \
-    && python -m pip install --no-cache-dir -r /tmp/requirements-linux.lock
+    && sed -e '/^pywin32==/d' -e '/^torch==/d' -e '/^pymupdf @ file:/d' /tmp/requirements-runtime.lock > /tmp/requirements-linux.lock \
+    && python -m pip install --no-cache-dir -r /tmp/requirements-linux.lock \
+    && python -m pip install --no-cache-dir "pymupdf==1.26.7"
 
 COPY pyproject.toml README.md ./
 COPY src ./src

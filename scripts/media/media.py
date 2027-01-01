@@ -42,7 +42,7 @@ def ffmpeg(data, arguments):
                *arguments, "pipe:1"]
     try:
         return subprocess.run(command, input=data, capture_output=True, timeout=30, check=True,
-                              creationflags=subprocess.CREATE_NO_WINDOW).stdout
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
     except (subprocess.SubprocessError, OSError) as exc:
         raise HTTPException(422, "Could not process audio.") from exc
 

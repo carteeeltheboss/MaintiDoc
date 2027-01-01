@@ -4,7 +4,7 @@
 
 - Added a full Windows 11/Docker Desktop CPU-only Compose path for PostgreSQL, the API, Streamlit, llama.cpp/Qwen, and browser media, with an optional Cloudflare Quick Tunnel. The existing `start.ps1` workflow remains available.
 - Added `.dockerignore` so secrets, manuals, model weights, and local environments are not sent as build context. Added `MIGRATION.md` with setup, model placement, secrets, and database transfer steps.
-- `docker compose config -q`, Python media/API syntax checks, and `git diff --check` passed. Containers were not built because Docker Desktop was unavailable. The target Compose path is CPU-only.
+- `docker compose up --build -d` passed. PostgreSQL is healthy; API, Streamlit, media, and CPU llama.cpp/Qwen are running. A Qwen completion returned `READY`; E5, CLIP, and mMARCO loaded in the API. Kokoro returned Ogg audio and Faster-Whisper returned a nonempty French transcript. The Linux media dependencies were adjusted to use available CPU wheels.
 
 ## MaintiDoc-Qwen2.5-VL-3B-LoRA
 
