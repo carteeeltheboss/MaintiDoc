@@ -27,7 +27,7 @@ model files can be reused. The application and model ports bind to loopback.
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\start.ps1
    ```
-   Add `-Qwen` to start the existing llama.cpp CUDA binary and Qwen vision
+   Add `-Qwen` to start the configured local llama.cpp binary and Qwen vision
    model for that run. The default command keeps the configured model.
    Open Streamlit at `http://127.0.0.1:8501`. The authenticated browser API
    and existing web UI are at `http://127.0.0.1:8765`. The liveness endpoint
@@ -41,12 +41,13 @@ and `uv pip sync --offline --python .local/run-env/Scripts/python.exe
 cache. Keep `.local/models`, `.local/tessdata`, and the Docker image available
 offline. Compose retains the database volume.
 
-### Run the complete app in Docker Compose
+### Run the complete app in CPU-only Docker Compose
 
-On Windows 11, use Docker Desktop with its WSL 2 backend and a current NVIDIA
-driver that exposes the RTX GPU to Linux containers. Compose runs PostgreSQL,
-the API, Streamlit, and Qwen through the CUDA llama.cpp image. The Windows
-`llama-server.exe` is not used by this mode.
+On Windows 11, use Docker Desktop with Linux containers enabled. This Compose
+configuration runs PostgreSQL, the API, Streamlit, media processing, and Qwen
+with CPU-only inference. It has no NVIDIA runtime or GPU requirement. The
+Windows `llama-server.exe` is not used by this mode. Qwen works on CPU but
+responses will be slower than on the RTX workstation.
 
 Copy the Qwen model and projector into the ignored `.local/llm` folder. Keep
 the E5, CLIP and mMARCO checkpoints in `.local/models`, OCR files in

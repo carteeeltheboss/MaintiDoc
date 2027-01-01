@@ -22,7 +22,7 @@ The first dependency install needs internet unless the exact wheels and npm pack
 
 Edit `.env` on the destination machine. Set a new PostgreSQL password and configure `MAINTIDOC_IDENTITIES` with new, locally generated secrets. Generate a separate `MAINTIDOC_MEDIA_API_TOKEN` for browser media. Do not copy credentials into Git, this guide, or screenshots.
 
-For `start.ps1 -Qwen`, set `MAINTIDOC_LLAMA_SERVER`, `MAINTIDOC_QWEN_MODEL`, and `MAINTIDOC_QWEN_MMPROJ` to files on the destination machine. Copy the llama.cpp CUDA build, Qwen GGUF, and matching vision projector separately. Keep them outside the Git repository where possible.
+For the CPU-only target, use Compose and copy Qwen plus its projector into `.local/llm`. The host-native `start.ps1 -Qwen` mode is optional and uses a separately configured local llama.cpp binary.
 
 For Windows browser audio/video, create a media environment and install its locked dependencies:
 
@@ -53,9 +53,9 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1 -Qwen -Remote
 
 The tunnel URL is printed by the launcher and changes when the tunnel restarts. PostgreSQL, the API, and inference services bind to loopback; do not expose their ports directly.
 
-### Docker Compose option
+### CPU-only Docker Compose option
 
-On the destination Windows 11 machine, Docker Desktop needs its WSL 2 backend and a current NVIDIA Windows driver with GPU access enabled for Linux containers. Put Qwen and its projector under `.local/llm` using the two filenames from `.env`. Put E5, CLIP, mMARCO, and Tesseract assets in the folders above. Put Faster-Whisper at `.local/media-models/whisper-base`, and Kokoro plus its voice file at `.local/media-models/kokoro-v1.0.onnx` and `.local/media-models/voices-v1.0.bin`.
+On the destination Windows 11 machine, use Docker Desktop with Linux containers enabled. No GPU or NVIDIA driver is required. Inference, embeddings, reranking, Whisper, and Kokoro run on CPU. Qwen is functional but will respond more slowly than on a GPU. Put Qwen and its projector under `.local/llm` using the two filenames from `.env`. Put E5, CLIP, mMARCO, and Tesseract assets in the folders above. Put Faster-Whisper at `.local/media-models/whisper-base`, and Kokoro plus its voice file at `.local/media-models/kokoro-v1.0.onnx` and `.local/media-models/voices-v1.0.bin`.
 
 ```powershell
 docker compose up --build -d

@@ -2,9 +2,9 @@
 
 ## Docker Compose migration
 
-- Added a full Windows 11/Docker Desktop Compose path for PostgreSQL, the API, Streamlit, CUDA llama.cpp/Qwen, and browser media and optional Cloudflare Quick Tunnel. The existing `start.ps1` workflow remains available.
+- Added a full Windows 11/Docker Desktop CPU-only Compose path for PostgreSQL, the API, Streamlit, llama.cpp/Qwen, and browser media, with an optional Cloudflare Quick Tunnel. The existing `start.ps1` workflow remains available.
 - Added `.dockerignore` so secrets, manuals, model weights, and local environments are not sent as build context. Added `MIGRATION.md` with setup, model placement, secrets, and database transfer steps.
-- `docker compose config -q`, `browser media worker source validation`, and `git diff --check` passed. Container images were not built and GPU passthrough was not tested on a second Windows machine.
+- `docker compose config -q`, Python media/API syntax checks, and `git diff --check` passed. Containers were not built because Docker Desktop was unavailable. The target Compose path is CPU-only.
 
 ## MaintiDoc-Qwen2.5-VL-3B-LoRA
 
