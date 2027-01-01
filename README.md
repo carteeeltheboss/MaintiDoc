@@ -1,6 +1,6 @@
 # MaintiDoc
 
-Moving this project to another computer? Follow the [machine migration guide](MIGRATION.md) and [copy the existing model files](MODEL_TRANSFER.md) before starting the application.
+Moving this project to another computer? Follow the [machine migration guide](MIGRATION.md). Docker Compose downloads missing model files automatically; copying the cache is optional.
 
 ## Optional fine-tuning
 
@@ -15,10 +15,6 @@ Streamlit and local inference run on the host so the existing CUDA runtime and
 model files can be reused. The application and model ports bind to loopback.
 
 1. Set the database password and configure `MAINTIDOC_IDENTITIES` in `.env`.
-   It is a JSON object keyed by username. Each identity has `role`,
-   `secret` (at least 24 characters), and `documents` (exact document source
-   keys or `["*"]`). Roles are `viewer`, `technician`, `approver`, and `admin`.
-   Use separate identities with only the access each person needs.
 2. Keep the configured local language server running. To use an alternate
    local endpoint, explicitly set `MAINTIDOC_LLM_BASE_URL` and
    `MAINTIDOC_LLM_MODEL`. The optional `MAINTIDOC_VISION_*` settings select
@@ -50,31 +46,32 @@ Windows `llama-server.exe` is not used by this mode. Qwen works on CPU but
 responses will be slower than on the RTX workstation.
 
 The default SAN manual is included in the repository and indexed automatically
-on first startup. Copy the Qwen model and projector into the ignored
-`.local/llm` folder. Keep the E5, CLIP and mMARCO checkpoints in `.local/models`
-and OCR files in `.local/tessdata`. Set model file names and app/database
-secrets in `.env`. Model folders are excluded from the Docker build context
-and Git.
+on first startup. Model folders are excluded from Git. The default Compose
+configuration needs no `.env`. It uses the Windows Ollama model cache at
+`%USERPROFILE%\.ollama\models`, so an installed `qwen2.5vl:3b` is reused. If
+missing, the Ollama service pulls it automatically. A one-shot bootstrap
+downloads and verifies only missing E5, CLIP, mMARCO, Whisper, Kokoro, and OCR
+files into ignored `.local/` folders. First startup needs internet and about
+6 GB free disk space. Later starts reuse the cache.
 
 ```powershell
 docker compose up --build -d
 ```
 
-The first build downloads container images and Python packages. It does not
-download model weights. Open `http://127.0.0.1:8765/app` or
+The first build downloads container images, Python packages, and missing
+models. Open `http://127.0.0.1:8765/app` or
 `http://127.0.0.1:8501`. Add `--profile remote` for a temporary Cloudflare
 Quick Tunnel:
 
 ```powershell
 docker compose --profile remote up --build -d
 docker compose ps
-docker compose logs -f api llama
+docker compose logs -f api ollama media
 docker compose down
 ```
 
-For browser audio and video, set a unique `MAINTIDOC_MEDIA_API_TOKEN` in
-`.env` and put media files in `.local/media-models`: `whisper-base/model.bin`,
-`kokoro-v1.0.onnx`, and `voices-v1.0.bin`. The tunnel URL appears in
+For browser audio and video, the downloaded media files are ready automatically.
+The tunnel URL appears in
 `docker compose logs cloudflared`. Only the app port is published on localhost;
 PostgreSQL, Qwen, and media stay on the private Compose network. `docker
 compose down` preserves the database volume. Do not run Compose and

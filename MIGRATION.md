@@ -2,7 +2,7 @@
 
 This repository contains the application, synthetic examples, and the default public SAN manual. Runtime secrets, model weights, local inference binaries, private manuals, and the PostgreSQL data volume are machine-local and are not committed to Git.
 
-The model files already on this computer are grouped under `.local`. Copy them using the checklist in [MODEL_TRANSFER.md](MODEL_TRANSFER.md); this avoids downloading the model weights again.
+The model files are excluded from Git. On a new machine, Docker Compose downloads and verifies them automatically; transferring the `.local` cache from another machine is optional.
 
 ## 1. Clone and install prerequisites
 
@@ -20,9 +20,9 @@ The first dependency install needs internet unless the exact wheels and npm pack
 
 ## 2. Configure secrets and local paths
 
-Edit `.env` on the destination machine. Set a new PostgreSQL password and configure `MAINTIDOC_IDENTITIES` with new, locally generated secrets. Generate a separate `MAINTIDOC_MEDIA_API_TOKEN` for browser media. Do not copy credentials into Git, this guide, or screenshots.
+No `.env` setup is required for the default public demo. For a private deployment, create `.env` from `.env.example`, configure identities, and set local database and media values. Never commit secrets.
 
-For the CPU-only target, use Compose and copy Qwen plus its projector into `.local/llm`. The host-native `start.ps1 -Qwen` mode is optional and uses a separately configured local llama.cpp binary.
+For the CPU-only target, use Compose. It shares `%USERPROFILE%\.ollama\models` with Windows Ollama and reuses `qwen2.5vl:3b` when present. If missing, Compose pulls the official 3B model. The bootstrap downloads only missing retrieval, speech, and OCR assets. The host-native `start.ps1 -Qwen` mode remains optional.
 
 For Windows browser audio/video, create a media environment and install its locked dependencies:
 
@@ -33,7 +33,7 @@ uv pip sync --python .local/media-env/Scripts/python.exe scripts/media/requireme
 
 Set `MAINTIDOC_MEDIA_PYTHON`, `WHISPER_MODEL`, `KOKORO_MODEL`, and `KOKORO_VOICES` in `.env`. Copy the media model files into `.local/media-models`. Start with `-Web` or `-Remote` to run the local media worker.
 
-For document search, copy the compatible local embedding, image, and reranker model directories into `.local/models` (the expected folders are `e5`, `clip-image`, `clip-text`, and `reranker`). Copy Tesseract language data into `.local/tessdata` if OCR is needed. Startup uses local model assets and disables Hugging Face runtime downloads.
+Compose fills `.local/models`, `.local/media-models`, and `.local/tessdata` from pinned sources when assets are missing. Downloads are checksum-verified; after bootstrap, inference runs offline. The Ollama model cache is in `%USERPROFILE%\.ollama\models` and is reused by Docker.
 
 The default SAN manual is tracked at `data/manuals/Manuel_Maintenance_SAN_Projet_Integrateur.pdf`; startup indexes it automatically if the database does not already contain it. Additional private manuals remain local and should not be committed. Synthetic examples under `corpus/synthetic` are tracked and clearly labeled.
 

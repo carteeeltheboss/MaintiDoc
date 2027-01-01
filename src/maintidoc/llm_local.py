@@ -22,7 +22,7 @@ class LocalChatProvider:
         endpoint = urlsplit(url)
         if (
             endpoint.scheme != "http"
-            or endpoint.hostname not in {"localhost", "127.0.0.1", "::1", "llama"}
+            or endpoint.hostname not in {"localhost", "127.0.0.1", "::1", "llama", "ollama"}
             or endpoint.username is not None
             or endpoint.password is not None
             or endpoint.query

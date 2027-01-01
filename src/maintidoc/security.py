@@ -27,7 +27,7 @@ PUBLIC_WORKSPACE = Identity("public-workspace", "public", ("manuals/Manuel_Maint
 
 @lru_cache(maxsize=4)
 def identities(raw):
-    entries = json.loads(raw)
+    entries = json.loads(raw or "{}")
     result = []
     for name, entry in entries.items():
         role, secret, documents = entry["role"], entry["secret"], entry["documents"]

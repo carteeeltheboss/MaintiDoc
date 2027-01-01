@@ -1,5 +1,12 @@
 # MaintiDoc status
 
+## Target-machine model bootstrap
+
+- Compose now mounts the Windows Ollama model cache at `%USERPROFILE%\.ollama\models`. It reuses `qwen2.5vl:3b` if present; `ollama-model-init` pulls it only when absent. The official Ollama tag is pinned to 0.40.26, CPU-only, with 4,096 context and one parallel request. Ollama's listed 3B model is 3.2 GB.
+- Auxiliary model bootstrap uses 37 pinned E5, CLIP, mMARCO, Whisper Base, Kokoro, and French/English OCR assets. It skips existing verified files and resumes partial downloads. Qwen GGUF and projector are no longer downloaded for the Compose path.
+- Verified locally: all 37 auxiliary assets matched pinned sizes and digests; `docker compose config` passed with an empty environment file; the local chat provider accepts the Ollama URL and `qwen2.5vl:3b` model name. Fixed the bootstrap image reference and UTF-8 BOM handling.
+- The target's Ollama image/model pull and real inference remain pending until the target machine runs Compose. No Qwen model was downloaded on this computer.
+
 ## Docker Compose migration
 
 - Added a full Windows 11/Docker Desktop CPU-only Compose path for PostgreSQL, the API, Streamlit, llama.cpp/Qwen, and browser media, with an optional Cloudflare Quick Tunnel. The existing `start.ps1` workflow remains available.

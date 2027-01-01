@@ -5,7 +5,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-maintidoc}
       POSTGRES_USER: ${POSTGRES_USER:-maintidoc}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-maintidoc-local-compose}
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-55432}:5432"
     volumes:
@@ -15,30 +15,52 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
-  llama:
-    image: ghcr.io/ggml-org/llama.cpp:server-b11058@sha256:15e2235a766c30b62371969bf885b5fe7eb789cdf221fb0b6e75283d9f6b8cb7
-    command:
-      - -m
-      - /models/${MAINTIDOC_QWEN_MODEL_FILE:-Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf}
-      - --mmproj
-      - /models/${MAINTIDOC_QWEN_MMPROJ_FILE:-mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf}
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8080"
-      - -c
-      - "4096"
-      - -np
-      - "1"
-      - --alias
-      - qwen-local
-      - --offline
+  ollama:
+    image: ollama/ollama:0.40.26@sha256:e9bc8a42cd42adeb2b53c7d8d0da89044b8f70e4a77980a6cf8093d0f61a96d0
+    environment:
+      OLLAMA_CONTEXT_LENGTH: "4096"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_KEEP_ALIVE: 30m
     volumes:
-      - ./.local/llm:/models:ro
+      - type: bind
+        source: ${USERPROFILE}/.ollama/models
+        target: /root/.ollama/models
+        bind:
+          create_host_path: true
     expose:
-      - "8080"
+      - "11434"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
     restart: unless-stopped
+  ollama-model-init:
+    image: ollama/ollama:0.40.26@sha256:e9bc8a42cd42adeb2b53c7d8d0da89044b8f70e4a77980a6cf8093d0f61a96d0
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    command: ["pull", "qwen2.5vl:3b"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
+  model-init:
+    image: maintidoc-api:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["python", "scripts/download_models.py"]
+    environment:
+      HF_HUB_OFFLINE: "0"
+      TRANSFORMERS_OFFLINE: "0"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    volumes:
+      - ./.local/models:/app/.local/models
+      - ./.local/media-models:/app/.local/media-models
+      - ./.local/tessdata:/app/.local/tessdata
+    restart: "no"
   api:
+    image: maintidoc-api:local
     build:
       context: .
       dockerfile: Dockerfile
@@ -47,16 +69,16 @@ services:
       POSTGRES_PORT: "5432"
       POSTGRES_DB: ${POSTGRES_DB:-maintidoc}
       POSTGRES_USER: ${POSTGRES_USER:-maintidoc}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
-      MAINTIDOC_IDENTITIES: ${MAINTIDOC_IDENTITIES:?Set MAINTIDOC_IDENTITIES in .env}
-      MAINTIDOC_MEDIA_API_TOKEN: ${MAINTIDOC_MEDIA_API_TOKEN:-}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-maintidoc-local-compose}
+      MAINTIDOC_IDENTITIES: ${MAINTIDOC_IDENTITIES:-}
+      MAINTIDOC_MEDIA_API_TOKEN: ${MAINTIDOC_MEDIA_API_TOKEN:-maintidoc-compose-internal}
       MAINTIDOC_MEDIA_URL: http://media:8780
-      MAINTIDOC_LLM_BASE_URL: http://llama:8080/v1
-      MAINTIDOC_LLM_MODEL: qwen-local
+      MAINTIDOC_LLM_BASE_URL: http://ollama:11434/v1
+      MAINTIDOC_LLM_MODEL: qwen2.5vl:3b
       MAINTIDOC_LLM_API_KEY: ""
       MAINTIDOC_LLM_MAX_TOKENS: ${MAINTIDOC_LLM_MAX_TOKENS:-384}
-      MAINTIDOC_VISION_BASE_URL: http://llama:8080/v1
-      MAINTIDOC_VISION_MODEL: qwen-local
+      MAINTIDOC_VISION_BASE_URL: http://ollama:11434/v1
+      MAINTIDOC_VISION_MODEL: qwen2.5vl:3b
       MAINTIDOC_REMOTE_HOSTS: "api ${MAINTIDOC_REMOTE_HOSTS:-*.trycloudflare.com}"
     volumes:
       - ./.local/models:/app/.local/models:ro
@@ -67,13 +89,13 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      llama:
-        condition: service_started
+      model-init:
+        condition: service_completed_successfully
+      ollama-model-init:
+        condition: service_completed_successfully
     restart: unless-stopped
   streamlit:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: maintidoc-api:local
     command: ["streamlit", "run", "scripts/streamlit_app.py", "--server.address", "0.0.0.0", "--server.port", "8501", "--server.headless", "true", "--browser.gatherUsageStats", "false"]
     environment:
       MAINTIDOC_WEB_URL: http://127.0.0.1:8765
@@ -89,7 +111,7 @@ services:
       dockerfile: scripts/media/Dockerfile
     command: ["uvicorn", "media:app", "--host", "0.0.0.0", "--port", "8780"]
     environment:
-      MAINTIDOC_MEDIA_API_TOKEN: ${MAINTIDOC_MEDIA_API_TOKEN:-}
+      MAINTIDOC_MEDIA_API_TOKEN: ${MAINTIDOC_MEDIA_API_TOKEN:-maintidoc-compose-internal}
       WHISPER_MODEL: /models/whisper-base
       KOKORO_MODEL: /models/kokoro-v1.0.onnx
       KOKORO_VOICES: /models/voices-v1.0.bin
@@ -98,8 +120,8 @@ services:
     expose:
       - "8780"
     depends_on:
-      api:
-        condition: service_started
+      model-init:
+        condition: service_completed_successfully
     restart: unless-stopped
   cloudflared:
     profiles: [remote]

@@ -1,0 +1,264 @@
+﻿{
+    "version":  1,
+    "assets":  [
+                   {
+                       "path":  ".local/models/e5/1_Pooling/config.json",
+                       "url":  "https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/1_Pooling/config.json",
+                       "size":  200,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "acbd4014202bf4dbc6c03229bcbeef7c4feafb58"
+                   },
+                   {
+                       "path":  ".local/models/e5/config.json",
+                       "url":  "https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/config.json",
+                       "size":  655,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "60a2a84020f1d74cc53ea9e8c4e91cf4af6c2b68"
+                   },
+                   {
+                       "path":  ".local/models/e5/model.safetensors",
+                       "url":  "https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/model.safetensors",
+                       "size":  470641600,
+                       "algorithm":  "sha256",
+                       "digest":  "1a55775f53449dac10a2bcbc312469fac40b96d53198c407081a831f81c98477"
+                   },
+                   {
+                       "path":  ".local/models/e5/modules.json",
+                       "url":  "https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/modules.json",
+                       "size":  387,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "ac2039abdf6ff023b27c919bb9675cfe378cb10f"
+                   },
+                   {
+                       "path":  ".local/models/e5/sentence_bert_config.json",
+                       "url":  "https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/sentence_bert_config.json",
+                       "size":  57,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "4eca68d85ecd3034cf4174d8a4033a75344ea62d"
+                   },
+                   {
+                       "path":  ".local/models/e5/sentencepiece.bpe.model",
+                       "url":  "https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/sentencepiece.bpe.model",
+                       "size":  5069051,
+                       "algorithm":  "sha256",
+                       "digest":  "cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865"
+                   },
+                   {
+                       "path":  ".local/models/e5/special_tokens_map.json",
+                       "url":  "https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/special_tokens_map.json",
+                       "size":  167,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "e0b1d18ecd0ae4ff1d47bd297d910c0cf83e504b"
+                   },
+                   {
+                       "path":  ".local/models/e5/tokenizer.json",
+                       "url":  "https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/tokenizer.json",
+                       "size":  17082730,
+                       "algorithm":  "sha256",
+                       "digest":  "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39"
+                   },
+                   {
+                       "path":  ".local/models/e5/tokenizer_config.json",
+                       "url":  "https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/tokenizer_config.json",
+                       "size":  443,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "059214673d9d6d2ee319411e2ffec8c024b816d5"
+                   },
+                   {
+                       "path":  ".local/models/clip-image/config.json",
+                       "url":  "https://huggingface.co/sentence-transformers/clip-ViT-B-32/resolve/327ab6726d33c0e22f920c83f2ff9e4bd38ca37f/0_CLIPModel/config.json",
+                       "size":  4025,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "1b988bbb808a94f5913b7175234bb3ebc3b4ec08"
+                   },
+                   {
+                       "path":  ".local/models/clip-image/model.safetensors",
+                       "url":  "https://huggingface.co/sentence-transformers/clip-ViT-B-32/resolve/327ab6726d33c0e22f920c83f2ff9e4bd38ca37f/0_CLIPModel/model.safetensors",
+                       "size":  605157884,
+                       "algorithm":  "sha256",
+                       "digest":  "99d28a652e6ec46629ab7047a0ac82c69b1fe11e0ce672c43af65d3a9a3fc05d"
+                   },
+                   {
+                       "path":  ".local/models/clip-image/preprocessor_config.json",
+                       "url":  "https://huggingface.co/sentence-transformers/clip-ViT-B-32/resolve/327ab6726d33c0e22f920c83f2ff9e4bd38ca37f/0_CLIPModel/preprocessor_config.json",
+                       "size":  316,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "5a12a1eb250987a4eee0e3e7d7338c4b22724be1"
+                   },
+                   {
+                       "path":  ".local/models/clip-text/1_Pooling/config.json",
+                       "url":  "https://huggingface.co/sentence-transformers/clip-ViT-B-32-multilingual-v1/resolve/58edf8cada9e398793dca955574a48cbb7f18be2/1_Pooling/config.json",
+                       "size":  190,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "4e09f293dfe90bba49f87cfe7996271f07be2666"
+                   },
+                   {
+                       "path":  ".local/models/clip-text/2_Dense/config.json",
+                       "url":  "https://huggingface.co/sentence-transformers/clip-ViT-B-32-multilingual-v1/resolve/58edf8cada9e398793dca955574a48cbb7f18be2/2_Dense/config.json",
+                       "size":  115,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "94855c4d00a61b152e3713bd9701adb6d87b2672"
+                   },
+                   {
+                       "path":  ".local/models/clip-text/2_Dense/model.safetensors",
+                       "url":  "https://huggingface.co/sentence-transformers/clip-ViT-B-32-multilingual-v1/resolve/58edf8cada9e398793dca955574a48cbb7f18be2/2_Dense/model.safetensors",
+                       "size":  1572984,
+                       "algorithm":  "sha256",
+                       "digest":  "d12568dc7300970a4d3dbb49068ad16cd89b99840b74b026f8e48071e9414f74"
+                   },
+                   {
+                       "path":  ".local/models/clip-text/config.json",
+                       "url":  "https://huggingface.co/sentence-transformers/clip-ViT-B-32-multilingual-v1/resolve/58edf8cada9e398793dca955574a48cbb7f18be2/config.json",
+                       "size":  572,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "1ab64f94053fdfbd5f943b451df1cd02140e7e70"
+                   },
+                   {
+                       "path":  ".local/models/clip-text/config_sentence_transformers.json",
+                       "url":  "https://huggingface.co/sentence-transformers/clip-ViT-B-32-multilingual-v1/resolve/58edf8cada9e398793dca955574a48cbb7f18be2/config_sentence_transformers.json",
+                       "size":  122,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "b974b349cb2d419ada11181750a733ff82f291ad"
+                   },
+                   {
+                       "path":  ".local/models/clip-text/model.safetensors",
+                       "url":  "https://huggingface.co/sentence-transformers/clip-ViT-B-32-multilingual-v1/resolve/58edf8cada9e398793dca955574a48cbb7f18be2/model.safetensors",
+                       "size":  538947416,
+                       "algorithm":  "sha256",
+                       "digest":  "7b968c09938603158413ea2c91af82e82158ebb6db901a6cf97c28ce7d7ebc6d"
+                   },
+                   {
+                       "path":  ".local/models/clip-text/modules.json",
+                       "url":  "https://huggingface.co/sentence-transformers/clip-ViT-B-32-multilingual-v1/resolve/58edf8cada9e398793dca955574a48cbb7f18be2/modules.json",
+                       "size":  341,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "8885f9a958fdc9be2d592c125ff53438ec8b04d8"
+                   },
+                   {
+                       "path":  ".local/models/clip-text/sentence_bert_config.json",
+                       "url":  "https://huggingface.co/sentence-transformers/clip-ViT-B-32-multilingual-v1/resolve/58edf8cada9e398793dca955574a48cbb7f18be2/sentence_bert_config.json",
+                       "size":  53,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "5fd10429389515d3e5cccdeda08cae5fea1ae82e"
+                   },
+                   {
+                       "path":  ".local/models/clip-text/special_tokens_map.json",
+                       "url":  "https://huggingface.co/sentence-transformers/clip-ViT-B-32-multilingual-v1/resolve/58edf8cada9e398793dca955574a48cbb7f18be2/special_tokens_map.json",
+                       "size":  112,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "e7b0375001f109a6b8873d756ad4f7bbb15fbaa5"
+                   },
+                   {
+                       "path":  ".local/models/clip-text/tokenizer.json",
+                       "url":  "https://huggingface.co/sentence-transformers/clip-ViT-B-32-multilingual-v1/resolve/58edf8cada9e398793dca955574a48cbb7f18be2/tokenizer.json",
+                       "size":  1961847,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "f930bdc88c40a163884a6264ebd3bd10688ae1af"
+                   },
+                   {
+                       "path":  ".local/models/clip-text/tokenizer_config.json",
+                       "url":  "https://huggingface.co/sentence-transformers/clip-ViT-B-32-multilingual-v1/resolve/58edf8cada9e398793dca955574a48cbb7f18be2/tokenizer_config.json",
+                       "size":  371,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "00d4a90ed3ab11cb356ddc3c64c3858a7ace82ff"
+                   },
+                   {
+                       "path":  ".local/models/reranker/config.json",
+                       "url":  "https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1/resolve/1427fd652930e4ba29e8149678df786c240d8825/config.json",
+                       "size":  891,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "43ac97f1bef372d4f1d30a32f9a84baffcf6575d"
+                   },
+                   {
+                       "path":  ".local/models/reranker/model.safetensors",
+                       "url":  "https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1/resolve/1427fd652930e4ba29e8149678df786c240d8825/model.safetensors",
+                       "size":  470592698,
+                       "algorithm":  "sha256",
+                       "digest":  "5daeca2481a76b5976a2bdc32f0a78532b6716da4f8cd3ff59460ef8d2f359b4"
+                   },
+                   {
+                       "path":  ".local/models/reranker/sentencepiece.bpe.model",
+                       "url":  "https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1/resolve/1427fd652930e4ba29e8149678df786c240d8825/sentencepiece.bpe.model",
+                       "size":  5069051,
+                       "algorithm":  "sha256",
+                       "digest":  "cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865"
+                   },
+                   {
+                       "path":  ".local/models/reranker/special_tokens_map.json",
+                       "url":  "https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1/resolve/1427fd652930e4ba29e8149678df786c240d8825/special_tokens_map.json",
+                       "size":  239,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "2ea7ad0e45a9d1d1591782ba7e29a703d0758831"
+                   },
+                   {
+                       "path":  ".local/models/reranker/tokenizer.json",
+                       "url":  "https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1/resolve/1427fd652930e4ba29e8149678df786c240d8825/tokenizer.json",
+                       "size":  17082660,
+                       "algorithm":  "sha256",
+                       "digest":  "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+                   },
+                   {
+                       "path":  ".local/models/reranker/tokenizer_config.json",
+                       "url":  "https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1/resolve/1427fd652930e4ba29e8149678df786c240d8825/tokenizer_config.json",
+                       "size":  435,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "b59159d44c6bd4b1d9f7ae4f8da028da4238e06e"
+                   },
+                   {
+                       "path":  ".local/tessdata/fra.traineddata",
+                       "url":  "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/65727574dfcd264acbb0c3e07860e4e9e9b22185/fra.traineddata",
+                       "size":  1130365,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "d9e2b2160be0d1ca3b8f1bf2730fae476ef3b4a6"
+                   },
+                   {
+                       "path":  ".local/tessdata/eng.traineddata",
+                       "url":  "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/65727574dfcd264acbb0c3e07860e4e9e9b22185/eng.traineddata",
+                       "size":  4113088,
+                       "algorithm":  "git-blob-sha1",
+                       "digest":  "bbef4675053b5b468cdb477053e28b1c698ba08e"
+                   },
+                   {
+                       "path":  ".local/media-models/whisper-base/config.json",
+                       "url":  "https://huggingface.co/Systran/faster-whisper-base/resolve/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66/config.json",
+                       "size":  2309,
+                       "algorithm":  "size",
+                       "digest":  ""
+                   },
+                   {
+                       "path":  ".local/media-models/whisper-base/model.bin",
+                       "url":  "https://huggingface.co/Systran/faster-whisper-base/resolve/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66/model.bin",
+                       "size":  145217532,
+                       "algorithm":  "sha256",
+                       "digest":  "d01c3014881c9c6f3133c182f3d2887eb6ca1c789a7538c5c007196857a0a6a9"
+                   },
+                   {
+                       "path":  ".local/media-models/whisper-base/tokenizer.json",
+                       "url":  "https://huggingface.co/Systran/faster-whisper-base/resolve/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66/tokenizer.json",
+                       "size":  2203239,
+                       "algorithm":  "size",
+                       "digest":  ""
+                   },
+                   {
+                       "path":  ".local/media-models/whisper-base/vocabulary.txt",
+                       "url":  "https://huggingface.co/Systran/faster-whisper-base/resolve/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66/vocabulary.txt",
+                       "size":  459861,
+                       "algorithm":  "size",
+                       "digest":  ""
+                   },
+                   {
+                       "path":  ".local/media-models/kokoro-v1.0.onnx",
+                       "url":  "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.onnx",
+                       "size":  325505369,
+                       "algorithm":  "sha256",
+                       "digest":  "beb0d1848dee9a49da392cc3df26958d46cfa35d321edf434f52949153f0df3a"
+                   },
+                   {
+                       "path":  ".local/media-models/voices-v1.0.bin",
+                       "url":  "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin",
+                       "size":  28214398,
+                       "algorithm":  "sha256",
+                       "digest":  "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"
+                   }
+               ]
+}
